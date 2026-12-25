@@ -63,7 +63,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Sill
-      - run: gh release create "$TAG" Sill.dmg Sill.zip --repo "$REPO" --title "Sill ${TAG#v}" --generate-notes
+      # A release published on GitHub's own page already exists by now, so it only needs its files.
+      - run: |
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" Sill.dmg Sill.zip --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" Sill.dmg Sill.zip --repo "$REPO" --title "Sill ${TAG#v}" --generate-notes
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
