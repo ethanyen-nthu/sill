@@ -11,9 +11,12 @@
 - **Gadgets.** Clock, calendar, weather, music, photo, world clock, countdown, to-do, notes, timer, Mac stats and calming sounds, in real Mac glass on your desktop.
 - **Folder colors.** Tint any folder and add a letter or emoji.
 - **Day and night.** Two looks that swap at the times you choose.
-- **Side panel.** Press <kbd>⌥ Space</kbd> or rest the pointer on the screen edge for app search, folders, window layouts and quick controls.
+- **Side panel.** Press <kbd>⌥ Space</kbd> or rest the pointer on the screen edge. One search finds apps, open windows and files, and does sums. It also lists your open windows and can remember what you copied.
+- **Workspaces.** Save where your windows sit, then bring the whole arrangement back, opening apps that are closed.
 - **Window snapping.** <kbd>⌃⌥</kbd> with the arrow keys for halves, and more for quarters and thirds.
-- **Dock and Finder.** Position, size, hiding, desktop files and other settings that are usually scattered.
+- **A tidy desktop.** Sort loose files into folders, with undo. Or hide everything at once for a call or a screenshot.
+- **Your own shortcuts.** Click any shortcut in Sill to change it.
+- **Dock and Finder.** Position, size, hiding, desktop files, and where screenshots go.
 - **A way back.** **Restore Mac** returns the Dock, Finder, colors and background to how they were.
 
 ![Eight of Sill's rendered backgrounds](docs/backgrounds.webp)
@@ -48,7 +51,8 @@ Each one is asked for only when you use the feature.
 
 | macOS asks about | For |
 | --- | --- |
-| Accessibility | Moving other apps' windows |
+| Accessibility | Listing and moving other apps' windows |
+| Desktop folder | Tidying your desktop |
 | System Events | Switching light and dark mode |
 | Spotify or Music | Showing and controlling what is playing |
 
@@ -56,7 +60,7 @@ Each one is asked for only when you use the feature.
 
 ## Your data
 
-Everything stays in `~/Library/Application Support/Sill`. Sill goes online only for these:
+Everything stays in `~/Library/Application Support/Sill`. The clipboard list is off until you turn it on, is kept in memory only, and skips passwords that password managers mark as private. Sill goes online only for these:
 
 - **Weather and city search:** [Open-Meteo](https://open-meteo.com) receives the location of the city, or the name you search for. The first time, it looks up the city your time zone is named after.
 - **Album art:** if you use the Music gadget with Spotify, the cover loads from Spotify.
@@ -82,6 +86,7 @@ Choose **Restore Mac**, quit Sill from its menu bar icon, then delete the app an
 - macOS sets a background for one Space at a time, so Sill applies it to each Space as you visit it.
 - Apple's moving and time-of-day wallpapers may need choosing again after **Restore Mac**.
 - Gadgets stay on the main display.
+- macOS shows Sill only the windows on the current Space.
 
 ## License
 

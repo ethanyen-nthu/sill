@@ -83,7 +83,7 @@ enum Tiler {
         return nil
     }
 
-    private static func frame(of window: AXUIElement) -> CGRect? {
+    static func frame(of window: AXUIElement) -> CGRect? {
         var place: CFTypeRef?
         var extent: CFTypeRef?
         guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &place) == .success,
@@ -96,7 +96,7 @@ enum Tiler {
         return CGRect(origin: point, size: size)
     }
 
-    private static func move(_ window: AXUIElement, to rect: CGRect) {
+    static func move(_ window: AXUIElement, to rect: CGRect) {
         var point = rect.origin
         var size = rect.size
         guard let place = AXValueCreate(.cgPoint, &point), let extent = AXValueCreate(.cgSize, &size) else { return }
@@ -121,19 +121,35 @@ enum Hotkeys {
         ("fill", kVK_Return), ("center", kVK_ANSI_C), ("nextDisplay", kVK_ANSI_N),
     ]
 
-    static func reload(panel: @escaping () -> Void) {
+    /// Shortcuts people chose themselves win. An empty choice turns one off.
+    static func reload() {
         install()
         for ref in registered { UnregisterEventHotKey(ref) }
         registered = []
         actions = [:]
+        guard !paused else { return }
         let state = Store.shared.state
-        if state["panelKey"] as? Bool ?? true { add(kVK_Space, optionKey, panel) }
+        let chosen = Store.shared.dict("keys")
+        func bind(_ name: String, _ key: Int?, _ modifiers: Int, _ action: @escaping () -> Void) {
+            if let own = chosen[name] {
+                guard let own = own as? [String: Any], let key = own["key"] as? Int, let modifiers = own["mods"] as? Int else { return }
+                add(key, modifiers, action)
+            } else if let key { add(key, modifiers, action) }
+        }
+        if state["panelKey"] as? Bool ?? true { bind("panel", kVK_Space, optionKey) { App.shared.panel?.toggle() } }
+        bind("clean", nil, 0) { CleanDesktop.toggle() }
         if state["windowKeys"] as? Bool ?? true {
             var modifiers = controlKey | optionKey
             if state["windowModifier"] as? String == "ctrl-opt-cmd" { modifiers |= cmdKey }
-            for (zone, key) in tiles { add(key, modifiers) { Tiler.place(zone) } }
+            for (zone, key) in tiles { bind(zone, key, modifiers) { Tiler.place(zone) } }
+        }
+        for (index, workspace) in (state["workspaces"] as? [[String: Any]] ?? []).enumerated() where index < 9 {
+            bind("workspace-\(workspace["id"] as? String ?? "")", nil, 0) { try? Workspaces.restore(workspace["windows"] as? [[String: Any]] ?? []) }
         }
     }
+
+    /// While a new shortcut is being typed, the old ones must not fire.
+    static var paused = false { didSet { if paused != oldValue { reload() } } }
 
     private static func add(_ key: Int, _ modifiers: Int, _ action: @escaping () -> Void) {
         let id = UInt32(actions.count + 1)

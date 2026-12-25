@@ -7,9 +7,12 @@ final class ClickThroughWebView: WKWebView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+/// A result that arrives after the request has returned.
+struct Later { let start: (@escaping @MainActor (Any) -> Void) -> Void }
+
 /// One of Sill's own bundled pages, and the messages between it and the app.
 @MainActor
-final class WebHost: NSObject, WKScriptMessageHandler {
+final class WebHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let view: ClickThroughWebView
     let id: String
     weak var window: NSWindow?
@@ -34,6 +37,7 @@ final class WebHost: NSObject, WKScriptMessageHandler {
         holder.addSubview(glass)
         holder.addSubview(view)
         configuration.userContentController.add(self, name: "sill")
+        view.navigationDelegate = self
         if clear {
             view.setValue(false, forKey: "drawsBackground")
             view.underPageBackgroundColor = .clear
@@ -65,6 +69,9 @@ final class WebHost: NSObject, WKScriptMessageHandler {
         glass.maskImage = mask
     }
 
+    /// macOS may stop a page to free memory. Without this it would stay blank.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+
     func close() {
         view.configuration.userContentController.removeScriptMessageHandler(forName: "sill")
         window?.orderOut(nil)
@@ -82,7 +89,8 @@ final class WebHost: NSObject, WKScriptMessageHandler {
         let arguments = body["args"] as? [String: Any] ?? [:]
         do {
             let result = try Commands.run(command, arguments, from: self)
-            answer(ticket, ok: true, result ?? NSNull())
+            if let later = result as? Later { later.start { [weak self] value in self?.answer(ticket, ok: true, value) } }
+            else { answer(ticket, ok: true, result ?? NSNull()) }
         } catch {
             answer(ticket, ok: false, error.localizedDescription)
         }

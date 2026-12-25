@@ -30,6 +30,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         desk?.sync()
         reloadHotkeys()
         DayNight.start()
+        Clipboard.sync()
 
         Tiler.lastApp = NSWorkspace.shared.frontmostApplication
         let workspace = NSWorkspace.shared.notificationCenter
@@ -57,7 +58,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func snapshot() -> [String: Any] {
         var state = Store.shared.state
         state.removeValue(forKey: "originals")
-        for key in ["backgroundFiles", "schedule", "phase"] { state.removeValue(forKey: key) }
+        for key in ["backgroundFiles", "schedule", "phase", "tidied", "tidiedFolders"] { state.removeValue(forKey: key) }
         let screens = NSScreen.screens.map { screen -> [String: Any] in
             ["id": screen.idString, "width": Double(screen.frame.width), "height": Double(screen.frame.height),
              "scale": Double(screen.backingScaleFactor), "name": screen.localizedName,
@@ -70,6 +71,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func macSnapshot() -> [String: Any] {
         var mac = MacSettings.current()
         mac["awake"] = awake != nil
+        mac["clean"] = CleanDesktop.on
         mac["loginItem"] = SMAppService.mainApp.status == .enabled
         mac["windowsAllowed"] = Tiler.allowed
         mac["canRestore"] = Store.shared.state["originals"] != nil
@@ -80,7 +82,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !changes.isEmpty else { return }
         Store.shared.patch(changes)
         if changes["gadgets"] != nil || changes["positions"] != nil || changes["gadgetsHidden"] != nil { desk?.sync() }
-        if ["panelKey", "windowKeys", "windowModifier"].contains(where: { changes[$0] != nil }) { reloadHotkeys() }
+        if ["panelKey", "windowKeys", "windowModifier", "keys", "workspaces"].contains(where: { changes[$0] != nil }) { reloadHotkeys() }
+        if changes["clipboard"] != nil { Clipboard.sync() }
         broadcast("state", changes)
     }
 
@@ -109,7 +112,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.waitForPermission(tries: tries - 1) }
     }
 
-    private func reloadHotkeys() { Hotkeys.reload { App.shared.panel?.toggle() } }
+    private func reloadHotkeys() { Hotkeys.reload() }
 
     func setAwake(_ on: Bool) {
         if let awake { ProcessInfo.processInfo.endActivity(awake) }
@@ -184,6 +187,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard settings != nil else { return }
+        Hotkeys.paused = false
         settings?.window = nil
         settings?.close()
         settings = nil
@@ -194,6 +198,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func openLooks() { open("https://github.com/ethanyen-nthu/sill/tree/main/looks") }
     private func open(_ address: String) { if let url = URL(string: address) { NSWorkspace.shared.open(url) } }
 
+    @objc private func toggleClean() { CleanDesktop.toggle() }
     @objc private func togglePanel() { panel?.toggle() }
     @objc private func toggleGadgets() {
         let hidden = Store.shared.state["gadgetsHidden"] as? Bool ?? false
@@ -236,6 +241,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let menu = NSMenu()
         menu.addItem(item("Customize…", #selector(openSettings), mine: true))
         menu.addItem(item("Side Panel", #selector(togglePanel), mine: true))
+        menu.addItem(item("Clean Desktop", #selector(toggleClean), mine: true))
         menu.addItem(item("Show or Hide Gadgets", #selector(toggleGadgets), mine: true))
         menu.addItem(.separator())
         menu.addItem(item("Quit Sill", #selector(NSApplication.terminate(_:)), "q"))

@@ -4,7 +4,7 @@ import AppKit
 /// The Dock, Finder and appearance settings Sill may change. Nothing outside this list is ever written.
 @MainActor
 enum MacSettings {
-    enum Kind { case bool, int, string, noDelay }
+    enum Kind { case bool, int, string, noDelay, choice([String]), folder }
 
     struct Item {
         let domain: String
@@ -29,6 +29,10 @@ enum MacSettings {
         "foldersFirst": Item(domain: "com.apple.finder", key: "_FXSortFoldersFirst", kind: .bool, fallback: false, restart: "Finder"),
         "hiddenFiles": Item(domain: "com.apple.finder", key: "AppleShowAllFiles", kind: .bool, fallback: false, restart: "Finder"),
         "extensions": Item(domain: global, key: "AppleShowAllExtensions", kind: .bool, fallback: false, restart: "Finder"),
+        "shotFolder": Item(domain: "com.apple.screencapture", key: "location", kind: .folder, fallback: "~/Desktop", restart: "SystemUIServer"),
+        "shotFormat": Item(domain: "com.apple.screencapture", key: "type", kind: .choice(["png", "jpg", "heic"]), fallback: "png", restart: "SystemUIServer"),
+        "shotShadow": Item(domain: "com.apple.screencapture", key: "disable-shadow", kind: .bool, fallback: false, restart: "SystemUIServer"),
+        "shotPreview": Item(domain: "com.apple.screencapture", key: "show-thumbnail", kind: .bool, fallback: true, restart: nil),
         "accent": Item(domain: global, key: "AppleAccentColor", kind: .int, fallback: 99, restart: nil),
     ]
 
@@ -57,7 +61,7 @@ enum MacSettings {
                 else if let text = value as? String { out[id] = ["1", "true", "yes"].contains(text.lowercased()) }
                 else { out[id] = item.fallback }
             case .int: out[id] = (value as? NSNumber)?.intValue ?? item.fallback
-            case .string: out[id] = (value as? String) ?? item.fallback
+            case .string, .choice, .folder: out[id] = (value as? String) ?? item.fallback
             case .noDelay: out[id] = (value as? NSNumber).map { $0.doubleValue == 0 } ?? false
             }
         }
@@ -91,6 +95,15 @@ enum MacSettings {
             case .string:
                 guard let text = value as? String, ["left", "bottom", "right"].contains(text) else { continue }
                 write(item, ["-string", text])
+            case .choice(let allowed):
+                guard let text = value as? String, allowed.contains(text) else { continue }
+                write(item, ["-string", text])
+            case .folder:
+                guard let path = value as? String else { continue }
+                var isFolder: ObjCBool = false
+                if path == "~/Desktop" { remove(item) }
+                else if FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue { write(item, ["-string", path]) }
+                else { continue }
             case .noDelay:
                 guard let on = value as? Bool else { continue }
                 if on { write(item, ["-float", "0"]) } else { remove(item) }
@@ -176,8 +189,7 @@ enum MacSettings {
         }
         announceAccent()
         if let dark = saved["dark"] as? Bool, dark != isDark { setDark(dark) }
-        restartSoon("Dock")
-        restartSoon("Finder")
+        for app in ["Dock", "Finder", "SystemUIServer"] { restartSoon(app) }
         Wallpaper.restore(saved["pictures"] as? [String: String] ?? [:])
         // The next change takes a fresh restore point.
         Store.shared.patch(["originals": NSNull()])

@@ -59,6 +59,7 @@ const DEFAULTS = {
   clock: { kind: 'digital', day24: true, monday: true }, weather: { place: null, unit: 'c' },
   world: [{ name: 'London', tz: 'Europe/London' }, { name: 'New York', tz: 'America/New_York' }], countdown: { name: 'New Year', date: '' }, frame: 0,
   dayNight: { on: false, day: 'dunes', night: 'sea', dayAt: '07:00', nightAt: '18:00' },
+  keys: {}, workspaces: [], clipboard: false, seen: '',
   notes: '', todos: [], pins: [], folders: [], myLooks: [],
   everySpace: true, gadgetsHidden: false, panelSide: 'right', panelEdge: true, panelKey: true,
   windowKeys: true, windowModifier: 'ctrl-opt', windowGap: 10,
@@ -120,3 +121,44 @@ const zoneIcon = id => {
   const [, x, y, w, h] = ZONES[id];
   return `<svg width="28" height="19" viewBox="0 0 28 19" aria-hidden="true"><rect x=".75" y=".75" width="26.5" height="17.5" rx="3.25" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".55"/><rect x="${3 + x * 22}" y="${3 + y * 13}" width="${w * 22}" height="${h * 13}" rx="1.25" fill="currentColor"/></svg>`;
 };
+
+// Shortcuts. The numbers are the Mac's own key codes; names come from the browser's `code`, so any keyboard layout works.
+const Keys = (() => {
+  const letters = { A: 0, S: 1, D: 2, F: 3, H: 4, G: 5, Z: 6, X: 7, C: 8, V: 9, B: 11, Q: 12, W: 13, E: 14, R: 15, Y: 16, T: 17, O: 31, U: 32, I: 34, P: 35, L: 37, J: 38, K: 40, N: 45, M: 46 };
+  const digits = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25], functions = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111];
+  const others = { Space: [49, 'Space'], Enter: [36, '↩'], Tab: [48, '⇥'], ArrowLeft: [123, '←'], ArrowRight: [124, '→'], ArrowDown: [125, '↓'], ArrowUp: [126, '↑'], Minus: [27, '-'], Equal: [24, '='], BracketLeft: [33, '['], BracketRight: [30, ']'], Semicolon: [41, ';'], Quote: [39, "'"], Comma: [43, ','], Period: [47, '.'], Slash: [44, '/'], Backslash: [42, '\\'], Backquote: [50, '`'] };
+  function find(code) {
+    if (/^Key[A-Z]$/.test(code)) return [letters[code[3]], code[3]];
+    if (/^Digit\d$/.test(code)) return [digits[code[5]], code[5]];
+    if (/^F([1-9]|1[0-2])$/.test(code)) return [functions[code.slice(1) - 1], code];
+    return others[code];
+  }
+  // Returns null while only modifiers are down, and a reason when the keys cannot be a shortcut.
+  function read(e) {
+    const found = find(e.code); if (!found) return null;
+    if (!(e.ctrlKey || e.altKey || e.metaKey) && !/^F\d/.test(e.code)) return { reason: 'Add ⌃, ⌥ or ⌘ to that key' };
+    return { key: found[0], mods: (e.metaKey ? 256 : 0) | (e.shiftKey ? 512 : 0) | (e.altKey ? 2048 : 0) | (e.ctrlKey ? 4096 : 0), label: `${e.ctrlKey ? '⌃' : ''}${e.altKey ? '⌥' : ''}${e.shiftKey ? '⇧' : ''}${e.metaKey ? '⌘' : ''}${found[1].length > 1 && !/^F/.test(found[1]) ? ' ' : ''}${found[1]}` };
+  }
+  function label(action, state) {
+    if (action in state.keys) return state.keys[action]?.label || '';
+    if (action === 'panel') return '⌥ Space';
+    return ZONES[action] ? (state.windowModifier === 'ctrl-opt-cmd' ? '⌃⌥⌘' : '⌃⌥') + ZONES[action][5] : '';
+  }
+  return { read, label };
+})();
+
+// A small calculator for the side panel. It reads the sum itself and never runs typed text as code.
+function calculate(text) {
+  if (!/\d/.test(text) || !/[-+*/^×÷%]/.test(text.replace(/^\s*-/, '')) || !/^[\d\s.,+\-*/^×÷%()]+$/.test(text)) return null;
+  const parts = text.replace(/,/g, '').replace(/×/g, '*').replace(/÷/g, '/').match(/\d*\.?\d+|[-+*/^%()]/g) || []; let i = 0;
+  const atom = () => {
+    const t = parts[i++]; let v;
+    if (t === '(') { v = sum(); if (parts[i++] !== ')') throw 0; } else if (t === '-') return -power(); else if (t !== undefined && /\d/.test(t)) v = +t; else throw 0;
+    while (parts[i] === '%' && !/^[\d(]/.test(parts[i + 1] || '')) { v /= 100; i++; }
+    return v;
+  };
+  const power = () => { const v = atom(); return parts[i] === '^' ? (i++, v ** power()) : v; };
+  const product = () => { let v = power(); while (['*', '/', '%'].includes(parts[i])) { const o = parts[i++], w = power(); v = o === '*' ? v * w : o === '/' ? v / w : v % w; } return v; };
+  const sum = () => { let v = product(); while (['+', '-'].includes(parts[i])) v = parts[i++] === '+' ? v + product() : v - product(); return v; };
+  try { const v = sum(); return i === parts.length && Number.isFinite(v) ? String(+v.toPrecision(12)) : null; } catch { return null; }
+}

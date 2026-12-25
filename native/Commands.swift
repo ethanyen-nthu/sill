@@ -13,7 +13,7 @@ enum Commands {
     private static let editable: Set<String> = [
         "look", "background", "style", "gadgets", "positions", "notes", "todos", "clock", "weather", "myLooks",
         "everySpace", "gadgetsHidden", "panelSide", "panelEdge", "panelKey", "pins", "folders",
-        "windowKeys", "windowModifier", "windowGap", "world", "countdown", "frame", "dayNight",
+        "windowKeys", "windowModifier", "windowGap", "world", "countdown", "frame", "dayNight", "keys", "workspaces", "clipboard", "seen",
     ]
 
     static func run(_ command: String, _ args: [String: Any], from host: WebHost) throws -> Any? {
@@ -48,6 +48,33 @@ enum Commands {
             guard Tiler.allowed else { Tiler.askPermission(); throw Problem(text: "Turn on Sill in Accessibility, then try again") }
             app.panel?.hide()
             Tiler.place(args["zone"] as? String ?? "")
+        case "windows": return try Workspaces.list()
+        case "jump":
+            app.panel?.hide()
+            try Workspaces.jump((args["id"] as? NSNumber)?.intValue ?? -1)
+        case "captureWorkspace": return try Workspaces.capture()
+        case "restoreWorkspace":
+            app.panel?.hide()
+            try Workspaces.restore(args["windows"] as? [[String: Any]] ?? [])
+        case "clips": return Clipboard.items
+        case "clearClips": Clipboard.clear()
+        case "copy":
+            Clipboard.copy(args["text"] as? String ?? "")
+            app.panel?.hide()
+        case "find":
+            let words = args["words"] as? String ?? ""
+            return Later { done in FileSearch.find(words) { done($0) } }
+        case "tidyPlan": return try Tidy.plan()
+        case "tidy": return try Tidy.run(Set(args["kinds"] as? [String] ?? []))
+        case "untidy": return Tidy.undo()
+        case "clean":
+            app.panel?.hide()
+            CleanDesktop.toggle()
+        case "recording": Hotkeys.paused = args["on"] as? Bool ?? false
+        case "pickShots":
+            guard let folder = Launcher.pickFolder(), let path = folder["path"] else { return nil }
+            MacSettings.set(["shotFolder": path])
+            app.refreshMacSoon()
         case "askWindows": Tiler.askPermission()
         case "awake": app.setAwake(args["on"] as? Bool ?? false)
         case "timer": app.setTimer(minutes: (args["minutes"] as? NSNumber)?.doubleValue)

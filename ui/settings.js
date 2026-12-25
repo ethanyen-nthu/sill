@@ -3,8 +3,9 @@
 (async () => {
   await Sill.start();
   const S = Sill.state;
-  const SECTIONS = { looks: 'Looks', background: 'Background', gadgets: 'Gadgets', folders: 'Folder Colors', daynight: 'Day & Night', panel: 'Side Panel', windows: 'Windows', dock: 'Dock & Finder', restore: 'Restore Mac' };
+  const SECTIONS = { looks: 'Looks', background: 'Background', gadgets: 'Gadgets', folders: 'Folder Colors', daynight: 'Day & Night', panel: 'Side Panel', windows: 'Windows', desktop: 'Desktop', dock: 'Dock & Finder', restore: 'Restore Mac' };
   let section = 'looks', lookId = S.look || 'sea', chosen = 'clock', zone = 'left', places = null, busy = false;
+  let recording = null, arrangement = null, plan = null, skipped = new Set();
   const include = { background: true, layout: true, mac: true };
   let draft = copy(S.background || LOOKS.sea.background);
   if (await Backgrounds.setPhoto(await Sill.call('photo'))) { /* An earlier picture is ready to use again. */ }
@@ -26,6 +27,7 @@
   const toggle = (id, label, on, note = '') => row(label, `<input type="checkbox" class="switch" data-set="${id}"${on ? ' checked' : ''}>`, note);
   const slider = (id, label, value, min, max, step, show) => `<label class="row slide"><span>${label}</span><input type="range" data-set="${id}" min="${min}" max="${max}" step="${step}" value="${value}" style="--fill:${(value - min) / (max - min)}"><output>${show(value)}</output></label>`;
   const choice = (id, label, value, options) => `<div class="row choice" role="group" aria-label="${label}"><span class="legend">${label}</span><div>${options.map(([v, text, css = '']) => `<label${css ? ` style="${css}"` : ''}><input type="radio" name="${id}" data-set="${id}" value="${v}"${String(v) === String(value) ? ' checked' : ''}><span>${text}</span></label>`).join('')}</div></div>`;
+  const keyButton = action => `<button class="keys${recording === action ? ' on' : ''}" data-record="${esc(action)}" title="Click, then press the keys. Delete clears it." aria-label="Shortcut">${recording === action ? 'Press keys…' : esc(Keys.label(action, S)) || 'Set'}</button>`;
   const group = (...rows) => `<div class="group">${rows.join('')}</div>`;
   const percent = v => `${Math.round(v * 100)}%`;
   let toastTimer;
@@ -84,7 +86,9 @@
     let extra = $('.extras', desk); if (!extra) { extra = document.createElement('div'); extra.className = 'extras'; desk.append(extra); }
     const size = mac.dockSize || 48, tiles = Sill.dock.map(a => `<i data-icon="${esc(a.path)}"></i>`).join(''), now = new Date();
     let html = `<div class="mini-bar"><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span><span>Help</span><time>${now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}&ensp;${now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</time></div><div class="mini-dock at-${dockAt}${mac.dockHide || !tiles ? ' hidden' : ''}" style="--size:${size}px">${tiles}</div>`;
-    if (section === 'windows') {
+    const outline = arrangement && S.workspaces.find(w => w.id === arrangement);
+    if (section === 'windows' && outline) html += outline.windows.map(w => `<div class="mini-window" style="left:${free.left + w.x * room.w}px;top:${free.top + w.y * room.h}px;width:${w.w * room.w}px;height:${w.h * room.h}px"><b><i></i><i></i><i></i></b><em>${esc(w.app)}</em></div>`).join('');
+    else if (section === 'windows') {
       const gap = S.windowGap, z = ZONES[zone], next = zone === 'nextDisplay', x = z[1], y = z[2], ww = next ? .6 : z[3], hh = next ? .7 : z[4];
       const iw = room.w - gap, ih = room.h - gap;
       html += `<div class="mini-window" style="left:${free.left + gap + x * iw}px;top:${free.top + gap + y * ih}px;width:${ww * iw - gap}px;height:${hh * ih - gap}px"><b><i></i><i></i><i></i></b></div>`;
@@ -161,7 +165,8 @@
       : card(`data-kind="${id}"`, k.name, thumb(id === draft.kind ? draft : { kind: id, colors: k.palettes[0], seed: k.seed, blur: 0, dim: 0, grain: 0 }), id === draft.kind)).join('');
     if (section === 'gadgets') html = Object.entries(GADGETS).map(([id, g]) => `<div class="pick${id === chosen ? ' chosen' : ''}"><button data-gadget="${id}" aria-pressed="${id === chosen}">${icon(id, 22)}<span>${g.name}</span></button><input type="checkbox" class="switch" data-set="on:${id}" aria-label="Show ${g.name}"${S.gadgets[id].on ? ' checked' : ''}></div>`).join('');
     if (section === 'folders') html = FOLDERS.map(c => { const key = `folder${c}${!!folderBase}`; if (!thumbs.has(key)) { const t = document.createElement('canvas'); t.width = t.height = 128; tint(t, c, ''); thumbs.set(key, t.toDataURL()); } return `<button class="tinted" data-folder-color="${c}" aria-label="Folder color ${c}" aria-pressed="${c === folder.color}"><img src="${thumbs.get(key)}" alt=""></button>`; }).join('');
-    if (section === 'windows') { const mod = S.windowModifier === 'ctrl-opt-cmd' ? '⌃⌥⌘' : '⌃⌥'; html = Object.entries(ZONES).map(([id, z]) => `<button class="zone" data-zone="${id}" aria-pressed="${id === zone}">${zoneIcon(id)}<span>${z[0]}</span><kbd>${mod}${z[5]}</kbd></button>`).join(''); }
+    if (section === 'windows') { html = Object.entries(ZONES).map(([id, z]) => `<div class="zone${id === zone ? ' on' : ''}" data-over="${id}"><button data-zone="${id}">${zoneIcon(id)}<span>${z[0]}</span></button>${keyButton(id)}</div>`).join(''); }
+    if (section === 'desktop' && plan) html = Object.entries(plan.counts).sort((x, y) => y[1] - x[1]).map(([name, n]) => `<div class="pick"><span class="count">${n}</span><span>${name}</span><input type="checkbox" class="switch" data-set="kind:${name}" aria-label="Sort ${name}"${skipped.has(name) ? '' : ' checked'}></div>`).join('');
     box.className = `strip strip-${section}`; box.hidden = !html;
     if (box._html !== html) { const x = box.scrollLeft; box._html = html; box.innerHTML = html; box.scrollLeft = x; }
   }
@@ -218,11 +223,20 @@
         ${d.on ? '<button class="link" data-daynight-off>Turn Off</button>' : ''}${action('data-daynight', busy ? 'Preparing…' : d.on ? 'Update' : 'Turn On', busy)}`;
     },
     panel() {
-      return `<h1>Side Panel</h1>${group(choice('panelSide', 'Edge', S.panelSide, [['left', 'Left'], ['right', 'Right']]), toggle('panelEdge', 'Open at Screen Edge', S.panelEdge, 'Rest the pointer on the edge'), toggle('panelKey', 'Open with <kbd>⌥ Space</kbd>', S.panelKey))}`;
+      return `<h1>Side Panel</h1>${group(choice('panelSide', 'Edge', S.panelSide, [['left', 'Left'], ['right', 'Right']]), toggle('panelEdge', 'Open at Screen Edge', S.panelEdge, 'Rest the pointer on the edge'), toggle('panelKey', 'Open with a Shortcut', S.panelKey), S.panelKey ? `<div class="row"><span>Shortcut</span>${keyButton('panel')}</div>` : '')}
+        <h2>Clipboard</h2>${group(toggle('clipboard', 'Remember Copied Text', S.clipboard, 'Kept until you quit Sill, never on disk'))}`;
     },
     windows() {
       return `<h1>Windows</h1>${Sill.mac.windowsAllowed ? '' : `<div class="ask"><p>macOS needs your permission before Sill can move windows. Click Allow, then turn on Sill in the list. After an update, macOS asks again.</p><button class="plain" data-allow>Allow…</button></div>`}
-        ${group(toggle('windowKeys', 'Shortcuts', S.windowKeys), choice('windowModifier', 'Keys', S.windowModifier, [['ctrl-opt', '⌃⌥'], ['ctrl-opt-cmd', '⌃⌥⌘']]), slider('windowGap', 'Gaps', S.windowGap, 0, 40, 2, v => `${v}`))}`;
+        <h2>Workspaces</h2>${group(...S.workspaces.map(w => `<div class="row workspace" data-arrangement="${esc(w.id)}"><span>${esc(w.name)}<small>${w.windows.length} ${w.windows.length === 1 ? 'window' : 'windows'}</small></span><span class="pair">${keyButton(`workspace-${w.id}`)}<button class="plain" data-bring="${esc(w.id)}">Open</button><button class="plain square" data-unsave="${esc(w.id)}" aria-label="Delete ${esc(w.name)}">${icon('x', 14)}</button></span></div>`), S.workspaces.length < 9 ? `<form id="workspaceForm" class="row find"><div><input id="workspaceName" type="text" maxlength="24" placeholder="Save open windows as…" aria-label="Name for these windows" autocomplete="off"><button class="plain">Save</button></div></form>` : '')}
+        <h2>Snapping</h2>${group(toggle('windowKeys', 'Shortcuts', S.windowKeys), choice('windowModifier', 'Keys', S.windowModifier, [['ctrl-opt', '⌃⌥'], ['ctrl-opt-cmd', '⌃⌥⌘']]), slider('windowGap', 'Gaps', S.windowGap, 0, 40, 2, v => `${v}`))}`;
+    },
+    desktop() {
+      const m = Sill.mac, total = plan ? Object.entries(plan.counts).reduce((n, [k, v]) => n + (skipped.has(k) ? 0 : v), 0) : 0, folder = String(m.shotFolder || '').replace(/\/$/, '').split('/').pop();
+      return `<h1>Desktop</h1>${group(`<div class="row"><span>Clean Desktop<small>Hides files and gadgets</small></span><span class="pair">${keyButton('clean')}<button class="plain" data-clean>${m.clean ? 'Show' : 'Hide'}</button></span></div>`)}
+        <h2>Screenshots</h2>${group(`<div class="row"><span>Save to<small>${esc(folder)}</small></span><span class="pair">${folder === 'Desktop' ? '' : '<button class="plain" data-shots-reset>Desktop</button>'}<button class="plain" data-shots>Choose…</button></span></div>`, choice('mac.shotFormat', 'Format', m.shotFormat, [['png', 'PNG'], ['jpg', 'JPG'], ['heic', 'HEIC']]), toggle('mac.shotShadow', 'No Shadow Around Windows', m.shotShadow), toggle('mac.shotPreview', 'Floating Preview', m.shotPreview))}
+        <h2>Tidy</h2><p class="lead">${!plan ? 'Sorts loose files into folders on your desktop. Your own folders stay as they are, and you can undo it.' : Object.keys(plan.counts).length ? 'Choose what to sort. Each kind goes into a folder with its name.' : 'No loose files. Your desktop is tidy.'}</p>${plan?.undo ? `<button class="plain wide" data-untidy>Undo Last Tidy (${plan.undo})</button>` : ''}
+        ${!plan ? action('data-scan', 'Look at My Desktop') : total ? action('data-tidy', `Tidy ${total} ${total === 1 ? 'File' : 'Files'}`) : ''}`;
     },
     dock() {
       const m = Sill.mac;
@@ -291,6 +305,7 @@
     if (a === 'inc') { include[b] = raw; return; }
     if (a === 'bg') { draft[b] = number; stage(); if (final) strip(); return; }
     if (a === 'mac') { Sill.mac[b] = number; stage(); if (final) { clearTimeout(macTimer); attempt(() => Sill.call('mac', { changes: { [b]: number } })); } return; }
+    if (id.startsWith('kind:')) { raw ? skipped.delete(id.slice(5)) : skipped.add(id.slice(5)); return; }
     if (id === 'login') { attempt(() => Sill.call('loginItem', { on: raw })).then(() => controls()); return; }
     const change = b ? { [a]: { ...S[a], [b]: number } } : { [a]: number };
     if (final) { Sill.patch(change); if (id === 'weather.unit') weather(); } else { Object.assign(S, change); stage(); }
@@ -317,11 +332,17 @@
     if (t.dataset.set) { set(t.dataset.set, t.type === 'checkbox' ? t.checked : t.value, true); all(); }
   });
   document.addEventListener('submit', async e => {
+    if (e.target.closest('dialog')) return;
     e.preventDefault();
     if (e.target.id === 'placeForm') {
       const name = $('#place').value.trim(); if (!name) return;
       const found = await attempt(() => Gadgets.findPlaces(name)); if (!found) return;
       places = found; document.activeElement.blur(); controls();
+    }
+    if (e.target.id === 'workspaceForm') {
+      const name = $('#workspaceName').value.trim(); if (!name) { $('#workspaceName').focus(); return; }
+      const windows = await attempt(() => Sill.call('captureWorkspace')); if (!windows) return;
+      const w = { id: Date.now().toString(36), name, windows }; document.activeElement.blur(); arrangement = w.id; await Sill.patch({ workspaces: [...S.workspaces, w] }); all();
     }
     if (e.target.id === 'saveForm') {
       const name = $('#lookName').value.trim(); if (!name) { $('#lookName').focus(); return; }
@@ -359,9 +380,33 @@
     else if (d.place && chosen === 'world') { const c = places[d.place]; places = null; Sill.patch({ world: [...S.world, { name: c.name, tz: c.tz }].slice(0, 5) }); }
     else if (d.place) { const place = places[d.place]; places = null; Sill.patch({ weather: { ...S.weather, place } }); weather(); }
     else if (d.zone) { zone = d.zone; all(); attempt(() => Sill.call('tile', { zone: d.zone })); }
+    else if (d.bring) { const w = S.workspaces.find(w => w.id === d.bring); attempt(() => Sill.call('restoreWorkspace', { windows: w.windows })); }
+    else if (d.unsave) { const keys = { ...S.keys }; delete keys[`workspace-${d.unsave}`]; arrangement = null; Sill.patch({ workspaces: S.workspaces.filter(w => w.id !== d.unsave), keys }); }
+    else if (d.record) record(d.record);
+    else if ('clean' in d) attempt(() => Sill.call('clean'));
+    else if ('shots' in d) attempt(() => Sill.call('pickShots'));
+    else if ('shotsReset' in d) set('mac.shotFolder', '~/Desktop', true);
+    else if ('scan' in d) { plan = await attempt(() => Sill.call('tidyPlan')) || null; skipped = new Set(plan?.counts.Other ? ['Other'] : []); all(); }
+    else if ('tidy' in d) { const kinds = Object.keys(plan.counts).filter(k => !skipped.has(k)), n = await attempt(() => Sill.call('tidy', { kinds })); if (n != null) toast(`${n} ${n === 1 ? 'file' : 'files'} sorted`); plan = await attempt(() => Sill.call('tidyPlan')) || null; all(); }
+    else if ('untidy' in d) { const n = await attempt(() => Sill.call('untidy')); if (n != null) toast(`${n} ${n === 1 ? 'file is' : 'files are'} back on the desktop`); plan = await attempt(() => Sill.call('tidyPlan')) || null; all(); }
     else if ('allow' in d) Sill.call('askWindows');
     else if ('restore' in d) attempt(() => Sill.call('restore'));
   });
+  // ---- Recording a shortcut ----
+  function record(name) { recording = recording === name ? null : name; Sill.call('recording', { on: !!recording }); all(); }
+  document.addEventListener('keydown', e => {
+    if (!recording) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.key === 'Escape') { record(recording); return; }
+    let made = null;
+    if (!((e.key === 'Backspace' || e.key === 'Delete') && !e.metaKey && !e.ctrlKey && !e.altKey)) { made = Keys.read(e); if (!made) return; if (made.reason) { toast(made.reason); return; } }
+    const name = recording, keys = { ...S.keys, [name]: made };
+    // One set of keys does one thing: whatever had it before gives it up.
+    if (made) for (const other of ['panel', 'clean', ...Object.keys(ZONES), ...S.workspaces.map(w => `workspace-${w.id}`)]) if (other !== name && Keys.label(other, S) === made.label) { keys[other] = null; toast(`${made.label} now belongs to this shortcut only`); }
+    recording = null; Sill.patch({ keys }); Sill.call('recording', { on: false }); all();
+  }, true);
+  window.addEventListener('blur', () => { if (recording) record(recording); });
+
   // Command Z steps back through changes, except while typing.
   const past = [], patch = Sill.patch; let undoing = false;
   Sill.patch = changes => { if (!undoing) { past.push(Object.fromEntries(Object.keys(changes).map(k => [k, copy(S[k] ?? null)]))); if (past.length > 60) past.shift(); } return patch(changes); };
@@ -371,10 +416,11 @@
       undoing = true; Sill.patch(last); undoing = false;
       if (last.background) sendBackground(last.background);
     }
-    if (e.metaKey && +e.key >= 1 && +e.key <= 9) { e.preventDefault(); $$('#nav button')[e.key - 1].click(); }
+    if (!$('#news').open && e.metaKey && +e.key >= 1 && +e.key <= 9) { e.preventDefault(); $$('#nav button')[e.key - 1].click(); }
   });
   // Pointing at a layout shows it. Clicking moves the window you were last working in.
-  $('#strip').addEventListener('pointerover', e => { const z = e.target.closest('[data-zone]'); if (z && z.dataset.zone !== zone) { zone = z.dataset.zone; $$('[data-zone]', $('#strip')).forEach(b => b.setAttribute('aria-pressed', b === z)); $('#strip')._html = ''; stage(); } });
+  $('#strip').addEventListener('pointerover', e => { const z = e.target.closest('[data-over]'); if (z && (z.dataset.over !== zone || arrangement)) { zone = z.dataset.over; arrangement = null; $$('[data-over]', $('#strip')).forEach(b => b.classList.toggle('on', b === z)); $('#strip')._html = ''; stage(); } });
+  $('#inspector').addEventListener('pointerover', e => { const w = e.target.closest('[data-arrangement]'); if (w && w.dataset.arrangement !== arrangement) { arrangement = w.dataset.arrangement; stage(); } });
   let could = Sill.mac.windowsAllowed;
   Sill.on('mac', mac => { if (mac.windowsAllowed && !could) toast('Sill can move windows now'); could = mac.windowsAllowed; });
   Sill.on('state', all); Sill.on('mac', all); Sill.on('screens', all);
@@ -382,7 +428,14 @@
   const playing = () => S.gadgets.music.on ? Gadgets.loadTrack().catch(() => {}) : null;
   setInterval(async () => { if (document.hidden) return; await playing(); stage(); }, 5000);
   await document.fonts.ready;
-  document.body.dataset.section = section; nav(); all(); guessCity().then(weather);
+  document.body.dataset.section = section; nav(); all();
+  if (S.seen !== '2.2') {
+    const first = !Object.keys(Sill.saved).length;
+    const lines = first ? [['looks', 'Start with a look', 'It changes the background, gadgets and colors together.'], ['panel', 'Press ⌥ Space anywhere', 'Search apps, windows and files, or do a quick sum.'], ['windows', 'Snap windows with ⌃⌥ and the arrow keys', 'macOS asks for permission the first time.'], ['restore', 'Changed your mind?', 'Restore Mac puts your original settings back.']]
+      : [['search', 'Find any open window', 'Press ⌥ Space and type its name. Files and sums work too.'], ['workspace', 'Bring back a whole workspace', 'Save where your windows sit, then open them all again at once.'], ['desktop', 'Tidy your desktop', 'Sort loose files into folders, with undo. Or hide everything for a call.'], ['clipboard', 'Copy now, paste later', 'The side panel can remember what you copied.'], ['keys', 'Your own shortcuts', 'Click any shortcut in Sill to change it.']];
+    const box = $('#news'); box.innerHTML = `<h1>${first ? 'Welcome to Sill' : 'New in Sill 2.2'}</h1><ul>${lines.map(([g, title, text]) => `<li>${icon(g, 22)}<div><b>${title}</b><p>${text}</p></div></li>`).join('')}</ul><form method="dialog"><button class="main">${first ? 'Choose a Look' : 'Continue'}</button></form>`;
+    box.addEventListener('close', () => Sill.patch({ seen: '2.2' })); box.showModal();
+  } guessCity().then(weather);
   Gadgets.loadStats().then(stage).catch(() => {});
   // Opened with --look: apply it straight away.
   if (Sill.wanted) { const id = Object.keys(allLooks()).find(k => [k, allLooks()[k].name.toLowerCase()].includes(Sill.wanted.toLowerCase())); if (id) { lookId = id; all(); working(useLook); } else toast(`There is no look called ${Sill.wanted}`); }

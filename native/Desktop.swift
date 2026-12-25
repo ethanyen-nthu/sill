@@ -1,0 +1,154 @@
+// Sill: make your Mac yours. Copyright (C) 2026 ethanyen-nthu and contributors. SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
+
+/// Sorts loose files on the desktop into folders, and can put every one of them back.
+@MainActor
+enum Tidy {
+    private static var desktop: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true) }
+
+    private static let kinds: [(String, Set<String>)] = [
+        ("Images", ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff", "tif", "bmp", "svg", "raw", "dng", "psd"]),
+        ("Videos", ["mov", "mp4", "m4v", "avi", "mkv", "webm"]),
+        ("Audio", ["mp3", "m4a", "wav", "aiff", "aif", "flac", "aac"]),
+        ("Documents", ["pdf", "doc", "docx", "pages", "txt", "rtf", "md", "xls", "xlsx", "numbers", "csv", "ppt", "pptx", "key", "epub"]),
+        ("Archives", ["zip", "dmg", "pkg", "tar", "gz", "7z", "rar", "iso"]),
+        ("Code", ["py", "js", "ts", "html", "css", "c", "cpp", "h", "hpp", "swift", "java", "json", "ipynb", "sh", "sql", "xml", "yml", "yaml"]),
+    ]
+
+    private static func kind(of url: URL) -> String {
+        let name = url.lastPathComponent
+        for start in ["Screenshot", "Screen Shot", "Screen Recording", "CleanShot", "截圖", "截屏", "螢幕截圖", "螢幕錄影"] where name.hasPrefix(start) { return "Screenshots" }
+        let ending = url.pathExtension.lowercased()
+        return kinds.first { $0.1.contains(ending) }?.0 ?? "Other"
+    }
+
+    /// Loose files only. Folders, apps, aliases and hidden files stay where they are.
+    private static func loose() throws -> [URL] {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isAliasFileKey, .isPackageKey]
+        guard let all = try? FileManager.default.contentsOfDirectory(at: desktop, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
+            throw Problem(text: "macOS did not let Sill see your desktop. Allow it under Files & Folders in Privacy & Security.")
+        }
+        return all.filter { url in
+            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { return false }
+            return values.isRegularFile == true && values.isAliasFile != true && values.isPackage != true
+        }
+    }
+
+    static func plan() throws -> [String: Any] {
+        var counts: [String: Int] = [:]
+        for url in try loose() { counts[kind(of: url), default: 0] += 1 }
+        return ["counts": counts, "undo": (Store.shared.state["tidied"] as? [[String]])?.count ?? 0]
+    }
+
+    static func run(_ chosen: Set<String>) throws -> Int {
+        var moved: [[String]] = []
+        var made: [String] = []
+        // Saved even if a file refuses to move, so whatever did move can go back.
+        defer { if !moved.isEmpty { Store.shared.patch(["tidied": moved, "tidiedFolders": made]) } }
+        for url in try loose() {
+            let name = kind(of: url)
+            guard chosen.contains(name) else { continue }
+            let folder = desktop.appendingPathComponent(name, isDirectory: true)
+            if !FileManager.default.fileExists(atPath: folder.path) {
+                do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false) }
+                catch { throw Problem(text: "The folder \(name) could not be made on your desktop") }
+                made.append(folder.path)
+            }
+            let place = free(folder.appendingPathComponent(url.lastPathComponent))
+            if (try? FileManager.default.moveItem(at: url, to: place)) != nil { moved.append([url.path, place.path]) }
+        }
+        return moved.count
+    }
+
+    static func undo() -> Int {
+        let store = Store.shared
+        var back = 0
+        for pair in store.state["tidied"] as? [[String]] ?? [] where pair.count == 2 && FileManager.default.fileExists(atPath: pair[1]) {
+            if (try? FileManager.default.moveItem(at: URL(fileURLWithPath: pair[1]), to: free(URL(fileURLWithPath: pair[0])))) != nil { back += 1 }
+        }
+        // Folders made by the last tidy go too, but only when nothing is left in them.
+        for path in store.state["tidiedFolders"] as? [String] ?? [] {
+            let left = ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? ["?"]).filter { $0 != ".DS_Store" }
+            if left.isEmpty { try? FileManager.default.removeItem(atPath: path) }
+        }
+        store.patch(["tidied": NSNull(), "tidiedFolders": NSNull()])
+        return back
+    }
+
+    /// Never replaces a file: a taken name gets a number.
+    private static func free(_ url: URL) -> URL {
+        var place = url
+        var number = 2
+        while FileManager.default.fileExists(atPath: place.path) {
+            let base = url.deletingPathExtension().lastPathComponent, ending = url.pathExtension
+            place = url.deletingLastPathComponent().appendingPathComponent("\(base) \(number)" + (ending.isEmpty ? "" : ".\(ending)"))
+            number += 1
+        }
+        return place
+    }
+}
+
+/// Hides desktop files and gadgets at once, for a screenshot, a call or some quiet.
+@MainActor
+enum CleanDesktop {
+    private static var covers: [NSWindow] = []
+    static var on: Bool { !covers.isEmpty }
+
+    static func toggle() {
+        if on {
+            covers.forEach { $0.orderOut(nil) }
+            covers = []
+        } else {
+            // The same picture above the icons hides them at once, without restarting the Finder.
+            for screen in NSScreen.screens {
+                let window = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 2)
+                window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+                window.hasShadow = false
+                window.canHide = false
+                window.backgroundColor = .black
+                if let url = NSWorkspace.shared.desktopImageURL(for: screen), let image = NSImage(contentsOf: url) {
+                    let layer = CALayer()
+                    layer.contents = image
+                    layer.contentsGravity = .resizeAspectFill
+                    let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+                    view.layer = layer
+                    view.wantsLayer = true
+                    window.contentView = view
+                }
+                window.setFrame(screen.frame, display: true)
+                window.orderFrontRegardless()
+                covers.append(window)
+            }
+        }
+        App.shared.refreshMacSoon()
+    }
+}
+
+@MainActor
+enum FileSearch {
+    /// Asks Spotlight for files by name in your home folder.
+    static func find(_ words: String, then done: @escaping @MainActor ([[String: String]]) -> Void) {
+        let home = NSHomeDirectory()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let process = Process()
+            let pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
+            process.arguments = ["-onlyin", home, "-name", words]
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            var text = ""
+            if (try? process.run()) != nil { text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "" }
+            var out: [[String: String]] = []
+            for line in text.split(separator: "\n") where out.count < 6 {
+                let path = String(line)
+                guard !path.hasPrefix(home + "/Library/"), !path.contains("/node_modules/"), !path.contains("/."), !path.hasSuffix(".app") else { continue }
+                let folder = (path as NSString).deletingLastPathComponent
+                out.append(["path": path, "name": (path as NSString).lastPathComponent, "folder": folder == home ? "Home" : (folder as NSString).lastPathComponent])
+            }
+            let found = out
+            DispatchQueue.main.async { done(found) }
+        }
+    }
+}
