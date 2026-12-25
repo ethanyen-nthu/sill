@@ -24,7 +24,7 @@
   Sill.on('state', async changes => {
     if (id === 'photo' && 'frame' in changes) await Gadgets.loadFrame().catch(() => {}); if (changes.style || changes.background || changes.gadgets) { dress(); measure(); } refresh(); });
 
-  let saving;
+  let saving, turning;
   box.addEventListener('input', e => {
     if (e.target.matches('[data-volume]')) { Gadgets.setVolume(+e.target.value); e.target.style.setProperty('--fill', e.target.value); return; }
     if (!e.target.matches('[data-notes]')) return;
@@ -45,6 +45,7 @@
     if (b.dataset.drop != null) Sill.patch({ todos: Sill.state.todos.filter((_, i) => i !== +b.dataset.drop) });
     if (b.dataset.minutes) Sill.call('timer', { minutes: +b.dataset.minutes });
     if (b.dataset.habit) { const habits = copy(Sill.state.habits), h = habits[b.dataset.habit], day = b.dataset.day; h.days = h.days.includes(day) ? h.days.filter(d => d !== day) : [...h.days, day].sort().slice(-400); Sill.patch({ habits }); }
+    if (b.dataset.month) { Gadgets.turnMonth(+b.dataset.month); paint(); clearTimeout(turning); turning = setTimeout(() => { Gadgets.turnMonth(0); paint(); }, 90000); }
     if (b.dataset.sound) { Gadgets.toggleSound(b.dataset.sound); paint(); }
     if (b.dataset.music) { Sill.call('music', { action: b.dataset.music }); setTimeout(refresh, 500); }
     if ('calendar' in b.dataset) { Sill.call('askCalendar'); let tries = 0; const again = setInterval(() => { refresh(); if (++tries > 30) clearInterval(again); }, 2000); }

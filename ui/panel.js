@@ -15,6 +15,7 @@ const Panel = (() => {
       { text: 'Hide Other Apps', words: ['hide other apps', 'background apps'], glyph: 'clean', run: () => ({ cmd: 'hideOthers' }) },
       { text: 'Show Hidden Apps', words: ['show hidden apps'], glyph: 'eye', run: () => ({ cmd: 'showAll' }) },
       { text: 'Pick a Color', words: ['pick a color', 'color picker', 'colour picker'], note: 'Copies its code', glyph: 'picker', run: () => ({ cmd: 'pickColor' }) },
+      { text: 'Stand By', words: ['stand by', 'standby', 'big clock'], note: 'A full-screen clock', glyph: 'standby', run: () => ({ cmd: 'standBy' }) },
       { text: 'Take a Break', words: ['take a break', 'breathe'], glyph: 'breaks', run: () => ({ cmd: 'breakNow' }) },
       { text: m.clean ? 'Show Desktop Files' : 'Clean Desktop', words: ['clean desktop', 'show desktop files'], glyph: 'clean', run: () => ({ cmd: 'clean' }) },
       { ...mac('dark', 'Turn On Dark Mode', 'Turn On Light Mode'), words: ['dark mode', 'light mode'], glyph: 'dark' },

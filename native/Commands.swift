@@ -14,7 +14,7 @@ enum Commands {
         "look", "background", "style", "gadgets", "positions", "notes", "todos", "clock", "weather", "myLooks",
         "everySpace", "gadgetsHidden", "panelSide", "panelEdge", "panelKey", "pins", "folders",
         "windowKeys", "windowModifier", "windowGap", "world", "countdown", "frame", "dayNight", "keys", "workspaces", "clipboard", "seen", "focus", "fresh", "filesAsked",
-        "habits", "breaks", "swatches", "links", "engine",
+        "habits", "breaks", "standBy", "swatches", "links", "engine",
     ]
 
     static func run(_ command: String, _ args: [String: Any], from host: WebHost) throws -> Any? {
@@ -22,7 +22,7 @@ enum Commands {
         // The self-test draws everything but leaves the Mac as it is.
         if SelfTest.folder != nil {
             if command == "setBackground" { SelfTest.note(args["images"] as? [[String: Any]] ?? []); return nil }
-            if ["mac", "restore", "timer", "music", "open", "tile", "web", "pickColor", "breakNow"].contains(command) { return nil }
+            if ["mac", "restore", "timer", "music", "open", "tile", "web", "pickColor", "breakNow", "standBy"].contains(command) { return nil }
         }
         switch command {
         case "boot": return app.snapshot()
@@ -46,6 +46,10 @@ enum Commands {
         case "breakNow":
             app.panel?.hide()
             Breaks.show()
+        case "standBy":
+            app.panel?.hide()
+            StandBy.show()
+        case "standByDone": StandBy.end()
         case "breakDone":
             // A soft sound for eyes that are closed.
             if args["finished"] as? Bool ?? false, SelfTest.folder == nil { NSSound(named: "Glass")?.play() }

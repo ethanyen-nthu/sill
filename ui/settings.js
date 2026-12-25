@@ -3,9 +3,9 @@
 (async () => {
   await Sill.start();
   const S = Sill.state;
-  const SECTIONS = { looks: 'Looks', background: 'Background', gadgets: 'Gadgets', folders: 'Folder Colors', daynight: 'Day & Night', panel: 'Side Panel', focus: 'Focus', breaks: 'Breaks', windows: 'Windows', desktop: 'Desktop', dock: 'Dock & Finder', restore: 'Restore Mac' };
+  const SECTIONS = { looks: 'Looks', background: 'Background', gadgets: 'Gadgets', folders: 'Folder Colors', daynight: 'Day & Night', panel: 'Side Panel', focus: 'Focus', breaks: 'Breaks', standby: 'Stand By', windows: 'Windows', desktop: 'Desktop', dock: 'Dock & Finder', restore: 'Restore Mac' };
   let section = 'looks', lookId = S.look || 'sea', chosen = 'clock', zone = 'left', places = null, busy = false;
-  let running = [], minutes = 25, recording = null, arrangement = null, plan = null, skipped = new Set();
+  let running = [], minutes = 25, recording = null, update = '', fresh = false, arrangement = null, plan = null, skipped = new Set();
   const include = { background: true, layout: true, mac: true };
   let draft = copy(S.background || LOOKS.sea.background);
   if (await Backgrounds.setPhoto(await Sill.call('photo'))) { /* An earlier picture is ready to use again. */ }
@@ -100,9 +100,11 @@
       html += `${win(.04, .06, .46, .6, `transition:opacity .25s;opacity:${f.hide ? 0 : 1}`)}${win(.5, .3, .46, .62, `transition:opacity .25s;opacity:${f.hide ? 0 : 1}`)}<div class="mini-shade" style="opacity:${f.dim ? f.level : 0}"></div>${win(.21, .12, .58, .74, '')}`;
     }
     if (section === 'breaks') html += '<div class="mini-rest"><div class="rest" inert></div></div>';
+    if (section === 'standby') html += '<div class="mini-rest"><div class="stand" inert></div></div>';
     if (section === 'panel') html += `<div class="mini-panel on-${S.panelSide}" style="top:${free.top + 12}px;bottom:${free.bottom + 12}px;${S.panelSide}:${free[S.panelSide] + 12}px"><aside class="panel" inert></aside></div>`;
     if (extra._html !== html) { extra._html = html; extra.innerHTML = html; dockIcons(extra); }
     const p = $('.panel', extra); if (p) Panel.render(p);
+    const stand = $('.stand', extra); if (stand) Stand.render(stand, S, v.background);
     const rest = $('.rest', extra), restKey = JSON.stringify([v.background, v.style.face, S.breaks.length]); if (rest && rest._key !== restKey) { rest._key = restKey; Rest.render(rest, 0, v.background); }
     desk.classList.toggle('arranging', section === 'gadgets');
     return { scale, free, room };
@@ -141,17 +143,23 @@
   let held = null;
   $('#onDesk').addEventListener('pointerdown', e => {
     const m = e.target.closest('.mini'); if (!m || section !== 'gadgets') return;
-    if (chosen !== m.dataset.id) { chosen = m.dataset.id; controls(); }
+    if (chosen !== m.dataset.id) { chosen = m.dataset.id; places = null; strip(); controls(); }
     const g = stage(); held = { m, g, x: e.clientX, y: e.clientY, left: m.offsetLeft, top: m.offsetTop }; m.dataset.held = 1; m.setPointerCapture(e.pointerId);
   });
   $('#onDesk').addEventListener('pointermove', e => {
     if (!held) return; const { m, g } = held;
     const left = Math.min(Math.max(held.left + (e.clientX - held.x) / g.scale, g.free.left), g.free.left + g.room.w - m.offsetWidth);
     const top = Math.min(Math.max(held.top + (e.clientY - held.y) / g.scale, g.free.top), g.free.top + g.room.h - m.offsetHeight);
-    m.style.left = `${left}px`; m.style.top = `${top}px`;
+    const box = (x, y, n) => ({ left: x + 14, top: y + 14, right: x + n.offsetWidth - 14, bottom: y + n.offsetHeight - 14 });
+    const near = e.metaKey ? { dx: 0, dy: 0, atX: null, atY: null } : lineUp(box(left, top, m), $$('.mini', $('#onDesk')).filter(n => n !== m).map(n => box(n.offsetLeft, n.offsetTop, n)), { left: g.free.left, top: g.free.top, right: g.free.left + g.room.w, bottom: g.free.top + g.room.h }, 10);
+    m.style.left = `${left + near.dx}px`; m.style.top = `${top + near.dy}px`; guides(near);
   });
+  function guides({ atX, atY }) {
+    let box = $('.guides', $('#onDesk')); if (!box) { box = document.createElement('div'); box.className = 'guides'; $('#onDesk').append(box); }
+    box.innerHTML = `${atX == null ? '' : `<i style="left:${atX}px;top:0;bottom:0;width:2px"></i>`}${atY == null ? '' : `<i style="top:${atY}px;left:0;right:0;height:2px"></i>`}`;
+  }
   const letGo = () => {
-    if (!held) return; const { m, g } = held; held = null; delete m.dataset.held;
+    if (!held) return; guides({}); const { m, g } = held; held = null; delete m.dataset.held;
     const x = (m.offsetLeft - g.free.left) / Math.max(1, g.room.w - m.offsetWidth), y = (m.offsetTop - g.free.top) / Math.max(1, g.room.h - m.offsetHeight);
     Sill.patch({ positions: { ...S.positions, [m.dataset.id]: { x, y } } });
   };
@@ -214,7 +222,7 @@
         <div class="palettes" role="group" aria-label="Color sets">${kind.palettes.map((p, i) => `<button data-palette="${i}" aria-label="Color set ${i + 1}" aria-pressed="${p.join() === draft.colors.join()}">${p.map(c => `<i style="background:${c}"></i>`).join('')}</button>`).join('')}</div>
         ${group(`<div class="row mixer stacked" role="group" aria-label="Colors"><span class="legend">Colors</span><div>${draft.colors.map((c, i) => `<input type="color" data-color="${i}" value="${c}" aria-label="Color ${i + 1}">`).join('')}</div></div>`, '<div class="row"><span>Colors from a Picture</span><button class="plain" data-borrow>Choose…</button></div>', `<div class="row"><span>Composition</span><button class="plain" data-shuffle>${icon('shuffle', 15)}New Variation</button></div>`)}`}
         ${group(slider('bg.dim', 'Darken', draft.dim, 0, 1, .02, percent), slider('bg.blur', 'Blur', draft.blur, 0, 1, .02, percent), slider('bg.grain', 'Grain', draft.grain, 0, 1, .02, percent))}
-        ${group(toggle('bg.bar', 'Black Menu Bar', !!draft.bar, 'Hides the notch'), toggle('everySpace', 'Show on All Spaces', S.everySpace), isPhoto ? '' : row('New One Automatically', `<select class="field" data-set="fresh">${[['off', 'Never'], ['hour', 'Every hour'], ['day', 'Every day']].map(([v, t]) => `<option value="${v}"${v === S.fresh ? ' selected' : ''}>${t}</option>`).join('')}</select>`))}
+        ${group(toggle('bg.bar', 'Black Menu Bar', !!draft.bar, 'Hides the notch'), toggle('everySpace', 'Show on All Spaces', S.everySpace), isPhoto ? '' : row('Refresh It', `<select class="field" data-set="fresh">${[['off', 'Never'], ['hour', 'Every hour'], ['day', 'Every day']].map(([v, t]) => `<option value="${v}"${v === S.fresh ? ' selected' : ''}>${t}</option>`).join('')}</select>`))}
         ${action('data-setbg', busy ? 'Setting…' : 'Set Background', busy)}`;
     },
     gadgets() {
@@ -254,6 +262,11 @@
       const b = S.breaks;
       return `<h1>Breaks</h1><p class="lead">A calm screen comes by so you can rest your eyes. It waits for a timed Focus session to end, and starts over when you have been away.</p>${group(toggle('breaks.on', 'Remind Me', b.on), row('Every', `<select class="field" data-set="breaks.every">${[20, 30, 45, 60, 90].map(v => `<option value="${v}"${v === b.every ? ' selected' : ''}>${v} min</option>`).join('')}</select>`), row('For', `<select class="field" data-set="breaks.length">${[[20, '20 seconds'], [30, '30 seconds'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes']].map(([v, t]) => `<option value="${v}"${v === b.length ? ' selected' : ''}>${t}</option>`).join('')}</select>`), toggle('breaks.wait', 'Wait During Calls and Videos', b.wait !== false, Sill.mac.displayHolder ? `${esc(Sill.mac.displayHolder)} is keeping the display on now, so breaks wait` : 'Whenever an app keeps the display on'), `<div class="row"><span>Shortcut</span>${keyButton('break')}</div>`)}<p class="note">Press Esc to skip one.</p>${action('data-break', 'Take a Break Now')}`;
     },
+    standby() {
+      const f = [[0, 'Never'], [2, '2 min'], [5, '5 min'], [10, '10 min'], [20, '20 min']];
+      return `<h1>Stand By</h1><p class="lead">A large clock over your background, with the weather and what is next. Move the mouse or press a key to go back.</p>${group(row('Start After', `<select class="field" data-set="standBy.after">${f.map(([v, t]) => `<option value="${v}"${v === S.standBy.after ? ' selected' : ''}>${t}</option>`).join('')}</select>`, 'When nobody is using the Mac'), `<div class="row"><span>Shortcut</span>${keyButton('standBy')}</div>`)}
+        ${group(choice('style.face', 'Lettering', S.style.face, Object.entries(FACES).map(([id, f]) => [id, '12', `font-family:${f.css};font-weight:${f.weight}`])), choice('clock.kind', 'Time', S.clock.kind === 'words' ? 'words' : 'digital', [['digital', 'Digits'], ['words', 'Words']]), toggle('clock.day24', '24-Hour Time', S.clock.day24))}<p class="note">Your desktop clock uses the same choices. If your Mac turns its display off sooner, change that in System Settings.</p>${action('data-stand', 'Start Now')}`;
+    },
     desktop() {
       const m = Sill.mac, total = plan ? Object.entries(plan.counts).reduce((n, [k, v]) => n + (skipped.has(k) ? 0 : v), 0) : 0, folder = String(m.shotFolder || '').replace(/\/$/, '').split('/').pop();
       return `<h1>Desktop</h1>${group(`<div class="row"><span>Clean Desktop<small>Hides files and gadgets</small></span><span class="pair">${keyButton('clean')}<button class="plain" data-clean>${m.clean ? 'Show' : 'Hide'}</button></span></div>`)}
@@ -267,7 +280,7 @@
       return `<h1>Dock & Finder</h1>${group(choice('mac.dockPosition', 'Position', m.dockPosition, [['left', 'Left'], ['bottom', 'Bottom'], ['right', 'Right']]), slider('mac.dockSize', 'Size', m.dockSize, 24, 96, 2, v => `${v}`), toggle('mac.dockHide', 'Hide Automatically', m.dockHide), toggle('mac.dockFast', 'Reveal Without Delay', m.dockFast), toggle('mac.dockMagnify', 'Magnification', m.dockMagnify), toggle('mac.dockRecents', 'Recent Apps', m.dockRecents))}
         <h2>Appearance</h2>${group(toggle('mac.dark', 'Dark Mode', m.dark), `<div class="row colors stacked" role="group" aria-label="Accent"><span class="legend">Accent</span><div>${ACCENTS.map(([v, name, css]) => `<button class="dot" data-macaccent="${v}" style="--c:${css}" aria-label="${name}" title="${name}" aria-pressed="${v === m.accent}"></button>`).join('')}</div></div>`)}<p class="note">Open apps show a new accent after you reopen them.</p>
         <h2>Finder</h2>${group(toggle('mac.desktopIcons', 'Files on Desktop', m.desktopIcons), toggle('mac.pathBar', 'Path Bar', m.pathBar), toggle('mac.statusBar', 'Status Bar', m.statusBar), toggle('mac.foldersFirst', 'Folders on Top', m.foldersFirst), toggle('mac.extensions', 'File Extensions', m.extensions), toggle('mac.hiddenFiles', 'Hidden Files', m.hiddenFiles))}
-        <h2>Sill</h2>${group(toggle('login', 'Open at Login', m.loginItem))}`;
+        <h2>Sill</h2>${group(toggle('login', 'Open at Login', m.loginItem), `<div class="row"><span>Version ${esc(Sill.version)}${update ? `<small>${esc(update)}</small>` : ''}</span><button class="plain" data-update>${fresh ? 'Download…' : 'Check for Updates'}</button></div>`)}`;
     },
     restore() {
       return `<h1>Restore Mac</h1><p class="lead">Returns the Dock, Finder, colors and background to how they were before Sill, and hides the gadgets. Notes, to-dos and saved looks stay.</p>${action('data-restore', Sill.mac.canRestore ? 'Restore Mac' : 'Nothing to Restore', !Sill.mac.canRestore)}`;
@@ -387,6 +400,8 @@
     else if (d.unlink) { await Sill.patch({ links: S.links.filter((_, i) => i !== +d.unlink) }); all(); }
     else if ('pick' in d) attempt(() => Sill.call('pickColor'));
     else if (d.swatch) attempt(async () => { await Sill.call('copy', { text: d.swatch }); toast(`${d.swatch} copied`); });
+    else if ('stand' in d) attempt(() => Sill.call('standBy'));
+    else if ('update' in d) checkUpdate();
     else if ('break' in d) attempt(() => Sill.call('breakNow'));
     else if ('export' in d) attempt(() => { const l = currentLook(); return Sill.call('saveLook', { name: l.name, text: LookFile.write(l, parts(l)) }); });
     else if ('import' in d) attempt(async () => {
@@ -417,6 +432,18 @@
     else if ('allow' in d) Sill.call('askWindows');
     else if ('restore' in d) attempt(() => Sill.call('restore'));
   });
+  // Asks GitHub only when the button is pressed.
+  async function checkUpdate() {
+    if (fresh) { attempt(() => Sill.call('web', { url: 'https://github.com/ethanyen-nthu/sill/releases/latest' })); return; }
+    update = 'Checking…'; controls();
+    try {
+      const reply = await fetch('https://api.github.com/repos/ethanyen-nthu/sill/releases/latest');
+      if (reply.status !== 404 && !reply.ok) throw new Error();
+      const latest = reply.ok ? (await reply.json()).tag_name : ''; fresh = !!latest && newer(Sill.version, latest);
+      update = fresh ? `${String(latest).replace(/^v/, '')} is available` : 'This is the newest version';
+    } catch { update = 'GitHub did not answer. Try again later.'; }
+    controls();
+  }
   async function loadRunning() { running = await Sill.call('running').catch(() => []); if (section === 'focus') { strip(); controls(); } }
 
   // ---- Recording a shortcut ----
@@ -429,7 +456,7 @@
     if (!((e.key === 'Backspace' || e.key === 'Delete') && !e.metaKey && !e.ctrlKey && !e.altKey)) { made = Keys.read(e); if (!made) return; if (made.reason) { toast(made.reason); return; } }
     const name = recording, keys = { ...S.keys, [name]: made };
     // One set of keys does one thing: whatever had it before gives it up.
-    if (made) for (const other of ['panel', 'clean', 'focus', 'hideOthers', 'color', 'break', ...Object.keys(ZONES), ...S.workspaces.map(w => `workspace-${w.id}`)]) if (other !== name && Keys.label(other, S) === made.label) { keys[other] = null; toast(`${made.label} now belongs to this shortcut only`); }
+    if (made) for (const other of ['panel', 'clean', 'focus', 'hideOthers', 'color', 'break', 'standBy', ...Object.keys(ZONES), ...S.workspaces.map(w => `workspace-${w.id}`)]) if (other !== name && Keys.label(other, S) === made.label) { keys[other] = null; toast(`${made.label} now belongs to this shortcut only`); }
     recording = null; Sill.patch({ keys }); Sill.call('recording', { on: false }); all();
   }, true);
   window.addEventListener('blur', () => { if (recording) record(recording); });
@@ -456,12 +483,12 @@
   setInterval(async () => { if (document.hidden) return; await playing(); stage(); if (section === 'focus') loadRunning(); }, 5000);
   await document.fonts.ready;
   document.body.dataset.section = section; nav(); all();
-  if (S.seen !== '2.4') {
+  if (S.seen !== '2.5') {
     const first = !Object.keys(Sill.saved).length;
     const lines = first ? [['looks', 'Start with a look', 'It changes the background, gadgets and colors together.'], ['panel', 'Press ⌥ Space anywhere', 'Search apps, windows and files, or do a quick sum.'], ['windows', 'Snap windows with ⌃⌥ and the arrow keys', 'macOS asks for permission the first time.'], ['restore', 'Changed your mind?', 'Restore Mac puts your original settings back.']]
-      : [['background', 'Peaks, a new background', 'Any drawn background can also take its colors from one of your pictures.'], ['breaks', 'Breaks for your eyes', 'A calm screen now and then. It waits during calls and videos.'], ['picker', 'Pick a color from anywhere', 'The code is copied and kept in the side panel.'], ['web', 'Search the web from the side panel', 'Add your own links too, and convert units: “10 km to mi”.'], ['habits', 'A Habits gadget', 'Tick off the week and keep your streak going.']];
-    const box = $('#news'); box.innerHTML = `<h1>${first ? 'Welcome to Sill' : 'New in Sill 2.4'}</h1><ul>${lines.map(([g, title, text]) => `<li>${icon(g, 22)}<div><b>${title}</b><p>${text}</p></div></li>`).join('')}</ul><form method="dialog"><button class="main">${first ? 'Choose a Look' : 'Continue'}</button></form>`;
-    box.addEventListener('close', () => Sill.patch({ seen: '2.4' })); box.showModal();
+      : [['standby', 'Stand By', 'Step away and your Mac becomes a clock, with the weather and what is next.'], ['gadgets', 'Gadgets fall into line', 'Drag one near another and it lines up. Hold ⌘ to place it freely.'], ['calendar', 'Turn the calendar’s pages', 'Click the arrows for other months, and the name to come back.'], ['background', 'Peaks, a new background', 'Any drawn background can take its colors from one of your pictures.'], ['breaks', 'Breaks, habits and more', 'Also a color picker, web search and units in the side panel.']];
+    const box = $('#news'); box.innerHTML = `<h1>${first ? 'Welcome to Sill' : 'New in Sill 2.5'}</h1><ul>${lines.map(([g, title, text]) => `<li>${icon(g, 22)}<div><b>${title}</b><p>${text}</p></div></li>`).join('')}</ul><form method="dialog"><button class="main">${first ? 'Choose a Look' : 'Continue'}</button></form>`;
+    box.addEventListener('close', () => Sill.patch({ seen: '2.5' })); box.showModal();
   } guessCity().then(weather);
   Gadgets.loadStats().then(stage).catch(() => {});
   // Opened with --look: apply it straight away.

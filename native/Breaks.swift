@@ -7,11 +7,10 @@ import IOKit.pwr_mgt
 enum Breaks {
     private static var next: Date?
     private static var timer: Timer?
-    private static var windows: [NSWindow] = []
-    private static var host: WebHost?
+    private static let cover = Cover()
     private static var ending: Timer?
 
-    static var showing: Bool { !windows.isEmpty }
+    static var showing: Bool { cover.showing }
     private static func number(_ key: String, _ fallback: Double) -> Double { (Store.shared.dict("breaks")[key] as? NSNumber)?.doubleValue ?? fallback }
     private static var every: Double { min(max(number("every", 30), 5), 240) * 60 }
     private static var length: Double { min(max(number("length", 30), 10), 900) }
@@ -71,28 +70,8 @@ enum Breaks {
 
     static func show(quietly: Bool = false) {
         guard !showing else { return }
-        for screen in NSScreen.screens {
-            let window = QuietPanel(size: screen.frame.size)
-            window.level = .screenSaver
-            window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-            window.backgroundColor = .black
-            window.ignoresMouseEvents = quietly
-            if windows.isEmpty {
-                let host = WebHost(page: "break.html", id: "break", clear: true)
-                window.contentView = host.holder
-                host.window = window
-                self.host = host
-            }
-            window.alphaValue = 0
-            window.setFrame(screen.frame, display: true)
-            window.orderFrontRegardless()
-            windows.append(window)
-        }
-        if !quietly, let first = windows.first {
-            first.makeKeyAndOrderFront(nil)
-            if let view = host?.view { first.makeFirstResponder(view) }
-        }
-        fade(windows, to: 1, seconds: 0.9)
+        StandBy.end()
+        cover.show("break.html", id: "break", seconds: 0.9, quietly: quietly)
         // The page ends the break itself. This makes sure the screen always comes back.
         let timer = Timer(timeInterval: length + 6, repeats: false) { _ in MainActor.assumeIsolated { end() } }
         RunLoop.main.add(timer, forMode: .common)
@@ -103,24 +82,7 @@ enum Breaks {
         guard showing else { return }
         ending?.invalidate()
         ending = nil
-        let old = windows, page = host
-        windows = []
-        host = nil
-        fade(old, to: 0, seconds: 0.5)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            page?.close()
-            for window in old where window !== page?.window {
-                window.orderOut(nil)
-                window.close()
-            }
-        }
+        cover.hide()
         if timer != nil { next = Date().addingTimeInterval(minutes.map { min(max($0, 1), 60) * 60 } ?? every) }
-    }
-
-    private static func fade(_ windows: [NSWindow], to alpha: CGFloat, seconds: Double) {
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = seconds
-            for window in windows { window.animator().alphaValue = alpha }
-        }, completionHandler: nil)
     }
 }

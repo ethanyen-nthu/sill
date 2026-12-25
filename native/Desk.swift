@@ -25,6 +25,7 @@ final class Desk {
     static let ids = ["clock", "calendar", "weather", "system", "todo", "notes", "timer", "music", "photo", "world", "countdown", "sound", "events", "habits"]
     private var hosts: [String: WebHost] = [:]
     private var grab: (mouse: NSPoint, origin: NSPoint)?
+    private var caught = false
 
     func sync() {
         let gadgets = Store.shared.dict("gadgets")
@@ -72,6 +73,23 @@ final class Desk {
                                       y: area.maxY - size.height - y * max(0, area.height - size.height)))
     }
 
+    /// Clear space around the card inside its window.
+    private static let pad: CGFloat = 14
+
+    /// How far to nudge a card so it lines up with its neighbors, or with the middle of the screen. Zero when nothing is near.
+    static func line(up card: NSRect, with others: [NSRect], in area: NSRect, reach: CGFloat = 7, gap: CGFloat = 14) -> NSSize {
+        var x: [CGFloat] = [area.midX - card.midX], y: [CGFloat] = [area.midY - card.midY]
+        for o in others {
+            x += [o.minX - card.minX, o.maxX - card.maxX, o.midX - card.midX]
+            y += [o.minY - card.minY, o.maxY - card.maxY, o.midY - card.midY]
+            // Side by side, or one above the other, with an even gap.
+            if card.minY < o.maxY, card.maxY > o.minY { x += [o.maxX + gap - card.minX, o.minX - gap - card.maxX] }
+            if card.minX < o.maxX, card.maxX > o.minX { y += [o.maxY + gap - card.minY, o.minY - gap - card.maxY] }
+        }
+        func nearest(_ all: [CGFloat]) -> CGFloat { all.filter { abs($0) <= reach }.min { abs($0) < abs($1) } ?? 0 }
+        return NSSize(width: nearest(x), height: nearest(y))
+    }
+
     func drag(_ host: WebHost, phase: String) {
         guard let window = host.window, let area = NSScreen.screens.first?.visibleFrame else { return }
         let mouse = NSEvent.mouseLocation
@@ -81,8 +99,20 @@ final class Desk {
         var origin = NSPoint(x: grab.origin.x + mouse.x - grab.mouse.x, y: grab.origin.y + mouse.y - grab.mouse.y)
         origin.x = min(max(origin.x, area.minX), max(area.minX, area.maxX - size.width))
         origin.y = min(max(origin.y, area.minY), max(area.minY, area.maxY - size.height))
+        // Hold Command to place it freely.
+        if !NSEvent.modifierFlags.contains(.command) {
+            let others = hosts.values.filter { $0 !== host }.compactMap { $0.window?.frame.insetBy(dx: Desk.pad, dy: Desk.pad) }
+            let lined = Desk.line(up: NSRect(origin: origin, size: size).insetBy(dx: Desk.pad, dy: Desk.pad), with: others, in: area)
+            let now = lined != .zero
+            origin.x += lined.width
+            origin.y += lined.height
+            // The trackpad taps as it falls into line.
+            if now, !caught { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+            caught = now
+        }
         window.setFrameOrigin(origin)
         if phase == "end" {
+            caught = false
             self.grab = nil
             var positions = Store.shared.dict("positions")
             positions[host.id] = ["x": Double((origin.x - area.minX) / max(1, area.width - size.width)),

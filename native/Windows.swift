@@ -204,6 +204,7 @@ enum Hotkeys {
         bind("focus", nil, 0) { Focus.set(!Focus.on) }
         bind("hideOthers", nil, 0) { Focus.hideOthers() }
         bind("color", nil, 0) { Picker.pick() }
+        bind("standBy", nil, 0) { StandBy.showing ? StandBy.end() : StandBy.show() }
         bind("break", nil, 0) { Breaks.showing ? Breaks.end() : Breaks.show() }
         if state["windowKeys"] as? Bool ?? true {
             var modifiers = controlKey | optionKey

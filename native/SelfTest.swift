@@ -154,6 +154,17 @@ enum SelfTest {
         Breaks.end()
         await wait(1)
         check("a break ends", !Breaks.showing)
+        check("Stand By starts when you are away and not during a video", StandBy.isDue(idle: 301, minutes: 5, busy: false) && !StandBy.isDue(idle: 301, minutes: 5, busy: true) && !StandBy.isDue(idle: 299, minutes: 5, busy: false) && !StandBy.isDue(idle: 9_999, minutes: 0, busy: false))
+        check("Stand By ends with a key or real movement", StandBy.ends(moved: 0, after: 5, pressed: 1) && StandBy.ends(moved: 30, after: 5, pressed: 900) && !StandBy.ends(moved: 4, after: 5, pressed: 900) && !StandBy.ends(moved: 30, after: 1, pressed: 0) && !StandBy.ends(moved: 0, after: 5, pressed: 4.9))
+        StandBy.show(quietly: true)
+        await wait(1.4)
+        check("Stand By covers the screens", StandBy.showing)
+        StandBy.end()
+        await wait(0.8)
+        check("Stand By goes away", !StandBy.showing)
+        let screen = NSRect(x: 0, y: 0, width: 1500, height: 900), other = NSRect(x: 100, y: 500, width: 200, height: 100)
+        func nudge(_ x: CGFloat, _ y: CGFloat) -> NSSize { Desk.line(up: NSRect(x: x, y: y, width: 300, height: 80), with: [other], in: screen) }
+        check("gadgets fall into line", nudge(104, 200) == NSSize(width: -4, height: 0) && nudge(310, 503) == NSSize(width: 4, height: -3) && nudge(160, 400) == NSSize(width: 0, height: 6) && nudge(603, 700) == NSSize(width: -3, height: 0) && nudge(900, 700) == .zero, "\(nudge(104, 200)) \(nudge(310, 503)) \(nudge(160, 400)) \(nudge(603, 700)) \(nudge(900, 700))")
         var found: [[String: String]]?
         FileSearch.find("pdf") { found = $0 }
         await wait(3)
@@ -195,7 +206,7 @@ enum SelfTest {
         await picture(main, "0-welcome", folder)
         _ = await ask(main, "document.querySelector('#news .main')?.click()")
         let count = Int(await ask(main, "document.querySelectorAll('#nav button').length")) ?? 0
-        check("has all its sections", count == 12, count)
+        check("has all its sections", count == 13, count)
         for index in 0..<count {
             let name = await ask(main, "(document.querySelectorAll('#nav button')[\(index)].click(), document.querySelectorAll('#nav button')[\(index)].dataset.section)")
             await wait(2)
@@ -227,6 +238,12 @@ enum SelfTest {
         check("break screen has no script errors", await ask(rest, "SELFTEST.join(' | ')") == "", await ask(rest, "SELFTEST.join(' | ')"))
         await picture(rest, "break", folder)
         rest.close()
+
+        let clock = open("standby.html", "standby", NSSize(width: 1240, height: 780))
+        await wait(4)
+        check("Stand By has no script errors", await ask(clock, "SELFTEST.join(' | ')") == "", await ask(clock, "SELFTEST.join(' | ')"))
+        await picture(clock, "standby", folder)
+        clock.close()
 
         for id in Desk.ids {
             let gadget = open("gadget.html", id, NSSize(width: 420, height: 260))

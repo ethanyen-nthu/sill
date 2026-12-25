@@ -10,28 +10,42 @@ const Gadgets = (() => {
   let agenda = null, track = null, frame = null, playing = null, volume = .5, sound = null;
   let forecast = null, forecastKey = '', forecastAt = 0, stats = null;
 
+  let month = 0;
+  function time(kind, day24, now) {
+    if (kind === 'words') {
+      const step = Math.floor((now.getMinutes() + 2.5) / 5), hour = WORDS[(now.getHours() + (step > 6 ? 1 : 0)) % 12];
+      return step === 12 ? `${WORDS[(now.getHours() + 1) % 12]} o’clock` : step === 0 ? `${hour} o’clock` : `${PAST[step]} ${hour}`;
+    }
+    const h = now.getHours(); return `${day24 ? two(h) : h % 12 || 12}:${two(now.getMinutes())}${day24 ? '' : `<small>${h < 12 ? 'am' : 'pm'}</small>`}`;
+  }
+  // The few things worth knowing at a glance, for Stand By.
+  function glance(s, now) {
+    const out = [];
+    if (s.weather.place && forecast) { const [name, picture] = weatherKinds(forecast.current.weather_code); out.push([picture, `${Math.round(forecast.current.temperature_2m)}°, ${name.toLowerCase()} in ${s.weather.place.name}`]); }
+    const next = agenda?.allowed && agenda.items.find(e => !e.allDay && e.end > now && e.start - now < 864e5);
+    if (next) out.push(['events', `${next.title}, ${next.start <= now ? 'now' : new Date(next.start).toLocaleTimeString('en-GB', { hour: s.clock.day24 ? '2-digit' : 'numeric', minute: '2-digit', hour12: !s.clock.day24 })}`]);
+    if (track?.title && track.playing) out.push(['music', track.artist ? `${track.title}, ${track.artist}` : track.title]);
+    return out;
+  }
   const draw = {
     clock(s, now) {
       const { kind, day24 } = s.clock, date = `<p class="g-date">${longDate(now)}</p>`;
       if (kind === 'words') {
-        const step = Math.floor((now.getMinutes() + 2.5) / 5), hour = WORDS[(now.getHours() + (step > 6 ? 1 : 0)) % 12];
-        const text = step % 12 === 0 ? `${hour} o’clock` : `${PAST[step]} ${hour}`;
-        return `<p class="g-words">${step === 12 ? WORDS[(now.getHours() + 1) % 12] + ' o’clock' : text}</p>${date}`;
+        return `<p class="g-words">${time('words', day24, now)}</p>${date}`;
       }
       if (kind === 'analog') {
         const minute = now.getMinutes() * 6, hour = (now.getHours() % 12) * 30 + now.getMinutes() / 2;
         const ticks = Array.from({ length: 60 }, (_, i) => `<line x1="90" y1="7" x2="90" y2="${i % 5 ? 11 : 17}" transform="rotate(${i * 6} 90 90)" stroke-width="${i % 5 ? 1 : 2.5}" opacity="${i % 5 ? .5 : 1}"/>`).join('');
         return `<svg class="g-dial" width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="${two(now.getHours())}:${two(now.getMinutes())}"><g stroke="currentColor" stroke-linecap="round">${ticks}<line x1="90" y1="90" x2="90" y2="48" stroke-width="6" transform="rotate(${hour} 90 90)"/><line x1="90" y1="90" x2="90" y2="22" stroke-width="4" transform="rotate(${minute} 90 90)"/></g><circle cx="90" cy="90" r="6" class="g-pin"/></svg>`;
       }
-      const h = now.getHours(), shown = day24 ? two(h) : h % 12 || 12;
-      return `<p class="g-time">${shown}:${two(now.getMinutes())}${day24 ? '' : `<small>${h < 12 ? 'am' : 'pm'}</small>`}</p>${date}`;
+      return `<p class="g-time">${time('digital', day24, now)}</p>${date}`;
     },
     calendar(s, now) {
-      const monday = s.clock.monday ? 1 : 0, first = new Date(now.getFullYear(), now.getMonth(), 1), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+      const monday = s.clock.monday ? 1 : 0, first = new Date(now.getFullYear(), now.getMonth() + month, 1), days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
       const names = ['S', 'M', 'T', 'W', 'T', 'F', 'S'], blank = (first.getDay() - monday + 7) % 7;
       let cells = Array.from({ length: 7 }, (_, i) => `<span class="g-dow">${names[(i + monday) % 7]}</span>`).join('') + '<span></span>'.repeat(blank);
-      for (let d = 1; d <= days; d++) cells += `<span${d === now.getDate() ? ' class="g-today"' : ''}>${d}</span>`;
-      return `<h2 class="g-title">${now.toLocaleDateString('en-GB', { month: 'long' })}<small>${now.getFullYear()}</small></h2><div class="g-month">${cells}</div>`;
+      for (let d = 1; d <= days; d++) cells += `<span${!month && d === now.getDate() ? ' class="g-today"' : ''}>${d}</span>`;
+      return `<h2 class="g-title g-turn"><button data-month="0" title="Back to today">${first.toLocaleDateString('en-GB', { month: 'long' })}<small>${first.getFullYear()}</small></button><span><button data-month="-1" aria-label="Previous month">${icon('left', 16)}</button><button data-month="1" aria-label="Next month">${icon('right', 16)}</button></span></h2><div class="g-month">${cells}</div>`;
     },
     weather(s) {
       const place = s.weather.place;
@@ -149,5 +163,6 @@ const Gadgets = (() => {
   }
   function setVolume(value) { volume = value; if (sound) sound.gain.gain.setTargetAtTime(value, sound.audio.currentTime, .05); }
   async function loadStats() { stats = await Sill.call('stats'); }
-  return { render, loadWeather, loadStats, loadAgenda, loadTrack, loadFrame, toggleSound, setVolume, findPlaces };
+  function turnMonth(by) { month = by ? month + by : 0; }
+  return { render, time, glance, turnMonth, loadWeather, loadStats, loadAgenda, loadTrack, loadFrame, toggleSound, setVolume, findPlaces };
 })();

@@ -35,7 +35,7 @@ const Sill = (() => {
       api.state = { ...copy(DEFAULTS), ...first.state };
       // Settings saved by an older version may miss newer parts, so each group is filled in from the defaults.
       for (const [key, value] of Object.entries(DEFAULTS)) if (value && typeof value === 'object' && !Array.isArray(value)) api.state[key] = { ...copy(value), ...api.state[key] };
-      api.screens = first.screens; api.mac = first.mac; api.dock = first.dock || []; api.shared = first.looks || []; api.wanted = first.wanted || null;
+      api.screens = first.screens; api.mac = first.mac; api.dock = first.dock || []; api.shared = first.looks || []; api.wanted = first.wanted || null; api.version = first.version || '';
     },
   };
   return api;
@@ -61,7 +61,7 @@ const DEFAULTS = {
   dayNight: { on: false, day: 'dunes', night: 'sea', dayAt: '07:00', nightAt: '18:00' },
   keys: {}, workspaces: [], clipboard: false, seen: '', fresh: 'off', filesAsked: false,
   focus: { hide: true, dim: true, clean: false, level: 0.45, idle: 0, keep: [] },
-  habits: [{ name: 'Read', days: [] }, { name: 'Exercise', days: [] }], breaks: { on: false, every: 30, length: 30, wait: true },
+  habits: [{ name: 'Read', days: [] }, { name: 'Exercise', days: [] }], breaks: { on: false, every: 30, length: 30, wait: true }, standBy: { after: 0 },
   swatches: [], engine: 'google', links: [{ name: 'YouTube', url: 'https://www.youtube.com/results?search_query=%s' }, { name: 'Wikipedia', url: 'https://en.wikipedia.org/w/index.php?search=%s' }, { name: 'GitHub', url: 'https://github.com/search?q=%s' }],
   notes: '', todos: [], pins: [], folders: [], myLooks: [],
   everySpace: true, gadgetsHidden: false, panelSide: 'right', panelEdge: true, panelKey: true,
@@ -235,4 +235,24 @@ function streak(days, now = new Date()) {
   if (!done.has(dayKey(at))) at.setDate(at.getDate() - 1);
   while (done.has(dayKey(at))) { n++; at.setDate(at.getDate() - 1); }
   return n;
+}
+
+// Is version b newer than version a? Compares number by number, so 2.10 comes after 2.9.
+function newer(a, b) {
+  const x = String(a).replace(/^v/, '').split('.').map(Number), y = String(b).replace(/^v/, '').split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (y[i] || 0) > (x[i] || 0);
+  return false;
+}
+// The same rule the desktop uses to line gadgets up while you drag them, for the small copy. Returns the nudge and where the guides go.
+function lineUp(card, others, area, reach = 7, gap = 14) {
+  const mid = (a, b) => (a + b) / 2, x = [[mid(area.left, area.right) - mid(card.left, card.right), mid(area.left, area.right)]], y = [[mid(area.top, area.bottom) - mid(card.top, card.bottom), mid(area.top, area.bottom)]];
+  for (const o of others) {
+    x.push([o.left - card.left, o.left], [o.right - card.right, o.right], [mid(o.left, o.right) - mid(card.left, card.right), mid(o.left, o.right)]);
+    y.push([o.top - card.top, o.top], [o.bottom - card.bottom, o.bottom], [mid(o.top, o.bottom) - mid(card.top, card.bottom), mid(o.top, o.bottom)]);
+    if (card.top < o.bottom && card.bottom > o.top) x.push([o.right + gap - card.left, null], [o.left - gap - card.right, null]);
+    if (card.left < o.right && card.right > o.left) y.push([o.bottom + gap - card.top, null], [o.top - gap - card.bottom, null]);
+  }
+  const near = all => all.filter(([d]) => Math.abs(d) <= reach).sort((a, b) => Math.abs(a[0]) - Math.abs(b[0]))[0];
+  const [dx, atX] = near(x) || [0, null], [dy, atY] = near(y) || [0, null];
+  return { dx, dy, atX, atY };
 }
