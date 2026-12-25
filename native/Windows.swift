@@ -203,6 +203,8 @@ enum Hotkeys {
         bind("clean", nil, 0) { CleanDesktop.toggle() }
         bind("focus", nil, 0) { Focus.set(!Focus.on) }
         bind("hideOthers", nil, 0) { Focus.hideOthers() }
+        bind("color", nil, 0) { Picker.pick() }
+        bind("break", nil, 0) { Breaks.showing ? Breaks.end() : Breaks.show() }
         if state["windowKeys"] as? Bool ?? true {
             var modifiers = controlKey | optionKey
             if state["windowModifier"] as? String == "ctrl-opt-cmd" { modifiers |= cmdKey }

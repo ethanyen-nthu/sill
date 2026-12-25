@@ -133,6 +133,17 @@ enum SelfTest {
         check("puts your own files first", ranked == ["/u/x/Downloads/Final report.pdf", "/u/x/Documents/my final.txt", "/u/x/Projects/a/b/refinery.txt"], ranked.first ?? "none")
         let day = Date(timeIntervalSince1970: 1_790_000_000)
         check("knows when a fresh background is due", Studio.isDue(every: "day", last: day, now: day.addingTimeInterval(90_000)) && !Studio.isDue(every: "day", last: day, now: day.addingTimeInterval(1)) && Studio.isDue(every: "hour", last: day, now: day.addingTimeInterval(3_700)))
+        check("picks colors exactly", Picker.hex(NSColor(srgbRed: 1, green: 0.5, blue: 0, alpha: 1)) == "#ff8000" && Picker.keep("#b", in: ["#a", "#b"]) == ["#b", "#a"])
+        check("opens only web addresses", Commands.web("https://example.org/a?q=b%20c") != nil && Commands.web("file:///etc/hosts") == nil && Commands.web("javascript:alert(1)") == nil && Commands.web("https://") == nil)
+        let later = day.addingTimeInterval(60)
+        check("breaks wait for calls and skip people who were away", Breaks.step(now: later, next: day, idle: 0, busy: false) == .show && Breaks.step(now: later, next: day, idle: 0, busy: true) == .wait && Breaks.step(now: day, next: later, idle: 0, busy: false) == .wait && Breaks.step(now: later, next: day, idle: 400, busy: true) == .rested)
+        check("reads idle time and display use", Breaks.idle >= 0, "\(Int(Breaks.idle)) s, display kept on by: \(Breaks.holder ?? "nobody")")
+        Breaks.show(quietly: true)
+        await wait(1.4)
+        check("a break covers the screens", Breaks.showing)
+        Breaks.end()
+        await wait(1)
+        check("a break ends", !Breaks.showing)
         var found: [[String: String]]?
         FileSearch.find("pdf") { found = $0 }
         await wait(3)
@@ -170,11 +181,11 @@ enum SelfTest {
     private static func pages(_ folder: URL) async {
         let main = open("index.html", "settings", NSSize(width: 1240, height: 780))
         await wait(6)
-        check("main window opens", await ask(main, "document.querySelectorAll('.card').length") == "12", await ask(main, "document.querySelectorAll('.card').length"))
+        check("main window opens", await ask(main, "document.querySelectorAll('.card').length") == "15", await ask(main, "document.querySelectorAll('.card').length"))
         await picture(main, "0-welcome", folder)
         _ = await ask(main, "document.querySelector('#news .main')?.click()")
         let count = Int(await ask(main, "document.querySelectorAll('#nav button').length")) ?? 0
-        check("has all its sections", count == 11, count)
+        check("has all its sections", count == 12, count)
         for index in 0..<count {
             let name = await ask(main, "(document.querySelectorAll('#nav button')[\(index)].click(), document.querySelectorAll('#nav button')[\(index)].dataset.section)")
             await wait(2)
@@ -201,8 +212,14 @@ enum SelfTest {
         check("panel has no script errors", await ask(panel, "SELFTEST.join(' | ')") == "", await ask(panel, "SELFTEST.join(' | ')"))
         panel.close()
 
+        let rest = open("break.html", "break", NSSize(width: 1240, height: 780))
+        await wait(2.5)
+        check("break screen has no script errors", await ask(rest, "SELFTEST.join(' | ')") == "", await ask(rest, "SELFTEST.join(' | ')"))
+        await picture(rest, "break", folder)
+        rest.close()
+
         for id in Desk.ids {
-            let gadget = open("gadget.html", id, NSSize(width: 360, height: 260))
+            let gadget = open("gadget.html", id, NSSize(width: 420, height: 260))
             await wait(1.6)
             let problems = await ask(gadget, "SELFTEST.join(' | ')"), filled = await ask(gadget, "document.querySelector('#gadget').innerHTML.length")
             check("gadget \(id)", problems == "" && (Int(filled) ?? 0) > 60, problems)

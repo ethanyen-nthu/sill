@@ -1,0 +1,14 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; } body { user-select: none; -webkit-user-select: none; cursor: default; }
+/* Sizes follow the height of the screen it covers, so the small preview matches. */
+.rest { position: absolute; inset: 0; container-type: size; display: grid; place-items: center; overflow: hidden; color: #fff; font: 500 16px/1.35 -apple-system, 'PingFang TC', sans-serif; -webkit-font-smoothing: antialiased; }
+.rest canvas { position: absolute; inset: 0; width: 100%; height: 100%; } .rest::before { content: ''; position: absolute; inset: 0; z-index: 1; background: rgb(0 0 0 / .3); }
+.r-body { position: relative; z-index: 2; display: grid; justify-items: center; text-align: center; text-shadow: 0 1px 24px rgb(0 0 0 / .4); }
+.r-breath { position: relative; width: 34cqh; height: 34cqh; display: grid; place-items: center; margin-bottom: 5cqh; }
+.r-breath i { position: absolute; inset: 0; border-radius: 50%; background: rgb(255 255 255 / .13); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .28); transform: scale(.62); } .r-breath i + i { inset: 19%; background: rgb(255 255 255 / .2); }
+.live .r-breath i { animation: breathe 10s cubic-bezier(.45, .05, .55, .95) infinite; } .live .r-breath i + i { animation-delay: .25s; }
+@keyframes breathe { 0%, 100% { transform: scale(.62); } 40%, 50% { transform: scale(1); } }
+.r-breath span { position: relative; font-size: 2.5cqh; }
+.rest h1 { margin: 0; font: var(--r-weight) 6.4cqh/1.05 var(--r-face); letter-spacing: -.02em; } .rest p { margin: 1.6cqh 0 0; font-size: 2.1cqh; opacity: .86; font-variant-numeric: tabular-nums; }
+.r-keys { display: flex; gap: 10px; margin-top: 5cqh; } .r-keys button { font: inherit; font-size: max(1.6cqh, 13px); color: inherit; padding: .62em 1.3em; border: 0; border-radius: 99px; background: rgb(255 255 255 / .17); }
+.mini-rest .r-keys button { font-size: 1.6cqh; } .r-keys button:hover { background: rgb(255 255 255 / .27); } .r-keys button:active { transform: scale(.97); } .r-keys :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .live .r-breath i { animation: none; transform: scale(.85); } }

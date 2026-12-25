@@ -44,7 +44,7 @@ const Sill = (() => {
 const GADGETS = {
   clock: { name: 'Clock' }, calendar: { name: 'Calendar' }, weather: { name: 'Weather' }, system: { name: 'This Mac' },
   todo: { name: 'To-do' }, notes: { name: 'Notes' }, timer: { name: 'Timer' },
-  music: { name: 'Music' }, photo: { name: 'Photo' }, world: { name: 'World Clock' }, countdown: { name: 'Countdown' }, sound: { name: 'Sounds' }, events: { name: 'Up Next' },
+  music: { name: 'Music' }, photo: { name: 'Photo' }, world: { name: 'World Clock' }, countdown: { name: 'Countdown' }, sound: { name: 'Sounds' }, events: { name: 'Up Next' }, habits: { name: 'Habits' },
 };
 const FACES = {
   sf: { name: 'San Francisco', css: '-apple-system', weight: 600 },
@@ -55,12 +55,14 @@ const FACES = {
 const DEFAULTS = {
   style: { face: 'sf', tone: 'dark', card: 'glass', accent: '#ffc9a0', radius: 24 },
   gadgets: Object.fromEntries(Object.keys(GADGETS).map(id => [id, { on: false, size: 1 }])),
-  positions: { clock: { x: 0.02, y: 0.02 }, calendar: { x: 0.98, y: 0.02 }, weather: { x: 0.02, y: 0.5 }, system: { x: 0.98, y: 0.55 }, todo: { x: 0.7, y: 0.95 }, notes: { x: 0.02, y: 0.95 }, timer: { x: 0.5, y: 0.95 }, music: { x: 0.02, y: 0.95 }, photo: { x: 0.98, y: 0.02 }, world: { x: 0.5, y: 0.02 }, countdown: { x: 0.5, y: 0.5 }, sound: { x: 0.98, y: 0.95 }, events: { x: 0.02, y: 0.3 } },
+  positions: { habits: { x: 0.98, y: 0.95 }, clock: { x: 0.02, y: 0.02 }, calendar: { x: 0.98, y: 0.02 }, weather: { x: 0.02, y: 0.5 }, system: { x: 0.98, y: 0.55 }, todo: { x: 0.7, y: 0.95 }, notes: { x: 0.02, y: 0.95 }, timer: { x: 0.5, y: 0.95 }, music: { x: 0.02, y: 0.95 }, photo: { x: 0.98, y: 0.02 }, world: { x: 0.5, y: 0.02 }, countdown: { x: 0.5, y: 0.5 }, sound: { x: 0.98, y: 0.95 }, events: { x: 0.02, y: 0.3 } },
   clock: { kind: 'digital', day24: true, monday: true }, weather: { place: null, unit: 'c' },
   world: [{ name: 'London', tz: 'Europe/London' }, { name: 'New York', tz: 'America/New_York' }], countdown: { name: 'New Year', date: '' }, frame: 0,
   dayNight: { on: false, day: 'dunes', night: 'sea', dayAt: '07:00', nightAt: '18:00' },
   keys: {}, workspaces: [], clipboard: false, seen: '', fresh: 'off', filesAsked: false,
   focus: { hide: true, dim: true, clean: false, level: 0.45, idle: 0, keep: [] },
+  habits: [{ name: 'Read', days: [] }, { name: 'Exercise', days: [] }], breaks: { on: false, every: 30, length: 30, wait: true },
+  swatches: [], engine: 'google', links: [{ name: 'YouTube', url: 'https://www.youtube.com/results?search_query=%s' }, { name: 'Wikipedia', url: 'https://en.wikipedia.org/w/index.php?search=%s' }, { name: 'GitHub', url: 'https://github.com/search?q=%s' }],
   notes: '', todos: [], pins: [], folders: [], myLooks: [],
   everySpace: true, gadgetsHidden: false, panelSide: 'right', panelEdge: true, panelKey: true,
   windowKeys: true, windowModifier: 'ctrl-opt', windowGap: 10,
@@ -194,4 +196,43 @@ function calculate(text) {
   const product = () => { let v = power(); while (['*', '/', '%'].includes(parts[i])) { const o = parts[i++], w = power(); v = o === '*' ? v * w : o === '/' ? v / w : v % w; } return v; };
   const sum = () => { let v = product(); while (['+', '-'].includes(parts[i])) v = parts[i++] === '+' ? v + product() : v - product(); return v; };
   try { const v = sum(); return i === parts.length && Number.isFinite(v) ? String(+v.toPrecision(12)) : null; } catch { return null; }
+}
+
+// Units for the side panel: "10 km to mi", "72f in c", "5 ft to cm".
+const Units = (() => {
+  // Each kind is measured in one base unit. Names people type come first, then the name shown.
+  const kinds = [
+    { mm: [.001, 'mm millimeter millimetre'], cm: [.01, 'cm centimeter centimetre'], m: [1, 'm meter metre'], km: [1000, 'km kilometer kilometre'], in: [.0254, 'in inch inches "'], ft: [.3048, "ft foot feet '"], yd: [.9144, 'yd yard'], mi: [1609.344, 'mi mile'] },
+    { mg: [1e-6, 'mg milligram'], g: [.001, 'g gram'], kg: [1, 'kg kilo kilogram'], oz: [.028349523125, 'oz ounce'], lb: [.45359237, 'lb pound'] },
+    { ml: [.001, 'ml milliliter millilitre'], l: [1, 'l liter litre'], tsp: [.00492892159375, 'tsp teaspoon'], tbsp: [.01478676478125, 'tbsp tablespoon'], cup: [.2365882365, 'cup'], 'fl oz': [.0295735295625, 'floz fl-oz'], pt: [.473176473, 'pt pint'], gal: [3.785411784, 'gal gallon'] },
+    { 'km/h': [1 / 3.6, 'km/h kmh kph'], mph: [.44704, 'mph'], 'm/s': [1, 'm/s'], kn: [1852 / 3600, 'kn knot'] },
+    { KB: [1e3, 'kb'], MB: [1e6, 'mb'], GB: [1e9, 'gb'], TB: [1e12, 'tb'] },
+    { s: [1, 's sec second'], min: [60, 'min minute'], h: [3600, 'h hr hour'], days: [86400, 'day'], weeks: [604800, 'week wk'] },
+    { 'm²': [1, 'm2 sqm'], 'ft²': [.09290304, 'ft2 sqft'], ha: [1e4, 'ha hectare'], acres: [4046.8564224, 'acre'], ping: [400 / 121, 'ping'] },
+    { '°C': [1, 'c celsius °c', 0], '°F': [5 / 9, 'f fahrenheit °f', 32], K: [1, 'k kelvin', 273.15] },
+  ];
+  const find = word => { const w = word.toLowerCase(), one = w.replace(/s$/, ''); for (const kind of kinds) for (const [name, [size, names, zero = 0]] of Object.entries(kind)) if (names.split(' ').some(n => n === w || (n.length > 1 && n === one))) return { kind, name, size, zero }; return null; };
+  return text => {
+    const m = text.trim().match(/^(-?[\d,]*\.?\d+)\s*(\S+?)\s+(?:to|in|as)\s+(\S+)$/i); if (!m) return null;
+    const from = find(m[2]), to = find(m[3]), n = +m[1].replace(/,/g, ''); if (!from || !to || from.kind !== to.kind || !Number.isFinite(n)) return null;
+    const v = (n - from.zero) * from.size / to.size + to.zero;
+    // Six figures are plenty, and tiny results keep their digits.
+    return `${+v.toPrecision(6)} ${to.name}`;
+  };
+})();
+
+const ENGINES = { google: ['Google', 'https://www.google.com/search?q=%s'], duck: ['DuckDuckGo', 'https://duckduckgo.com/?q=%s'], bing: ['Bing', 'https://www.bing.com/search?q=%s'], ecosia: ['Ecosia', 'https://www.ecosia.org/search?q=%s'] };
+// Turns what someone typed into a web address, or null when it is not one.
+function webAddress(text) {
+  const full = /^https?:\/\//i.test(text) ? text : `https://${text}`;
+  if (/\s/.test(text) || !/^https?:\/\/([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?([/?#]|$)/i.test(full)) return null;
+  try { return new URL(full.replaceAll('%s', 'SILLQUERY')).href.replaceAll('SILLQUERY', '%s'); } catch { return null; }
+}
+const dayKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// How many days in a row, counting back from today, or from yesterday while today is still open.
+function streak(days, now = new Date()) {
+  const done = new Set(days), at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12); let n = 0;
+  if (!done.has(dayKey(at))) at.setDate(at.getDate() - 1);
+  while (done.has(dayKey(at))) { n++; at.setDate(at.getDate() - 1); }
+  return n;
 }

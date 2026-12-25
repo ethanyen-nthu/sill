@@ -14,6 +14,7 @@ enum Commands {
         "look", "background", "style", "gadgets", "positions", "notes", "todos", "clock", "weather", "myLooks",
         "everySpace", "gadgetsHidden", "panelSide", "panelEdge", "panelKey", "pins", "folders",
         "windowKeys", "windowModifier", "windowGap", "world", "countdown", "frame", "dayNight", "keys", "workspaces", "clipboard", "seen", "focus", "fresh", "filesAsked",
+        "habits", "breaks", "swatches", "links", "engine",
     ]
 
     static func run(_ command: String, _ args: [String: Any], from host: WebHost) throws -> Any? {
@@ -21,7 +22,7 @@ enum Commands {
         // The self-test draws everything but leaves the Mac as it is.
         if SelfTest.folder != nil {
             if command == "setBackground" { SelfTest.note(args["images"] as? [[String: Any]] ?? []); return nil }
-            if ["mac", "restore", "timer", "music", "open", "tile"].contains(command) { return nil }
+            if ["mac", "restore", "timer", "music", "open", "tile", "web", "pickColor", "breakNow"].contains(command) { return nil }
         }
         switch command {
         case "boot": return app.snapshot()
@@ -34,6 +35,21 @@ enum Commands {
         case "pickPhoto": return Wallpaper.pickPhoto() ? Wallpaper.photoData() : nil
         case "currentPicture": return Wallpaper.current()
         case "photo": return Wallpaper.photoData()
+        case "pickColors": return Wallpaper.pickForColors()
+        case "pickColor":
+            app.panel?.hide()
+            // The panel slides away first, so it is not in the way.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { Picker.pick() }
+        case "web":
+            guard let url = web(args["url"] as? String ?? ""), NSWorkspace.shared.open(url) else { throw Problem(text: "That address could not be opened") }
+            app.panel?.hide()
+        case "breakNow":
+            app.panel?.hide()
+            Breaks.show()
+        case "breakDone":
+            // A soft sound for eyes that are closed.
+            if args["finished"] as? Bool ?? false, SelfTest.folder == nil { NSSound(named: "Glass")?.play() }
+            Breaks.end(again: (args["again"] as? NSNumber)?.doubleValue)
         case "mac":
             MacSettings.set(args["changes"] as? [String: Any] ?? [:])
             app.refreshMacSoon()
@@ -129,6 +145,12 @@ enum Commands {
         default: throw Problem(text: "Unknown request: \(command)")
         }
         return nil
+    }
+
+    /// Only ordinary web addresses. Anything else, such as a file or another app's link, is refused.
+    static func web(_ text: String) -> URL? {
+        guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false else { return nil }
+        return url
     }
 
     private static func path(_ args: [String: Any]) throws -> String {

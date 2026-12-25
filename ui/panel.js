@@ -14,6 +14,8 @@ const Panel = (() => {
       { text: m.focus ? 'End Focus' : 'Start Focus', words: ['focus', 'dim'], glyph: 'focus', run: () => ({ cmd: 'focus', args: { on: !m.focus } }) },
       { text: 'Hide Other Apps', words: ['hide other apps', 'background apps'], glyph: 'clean', run: () => ({ cmd: 'hideOthers' }) },
       { text: 'Show Hidden Apps', words: ['show hidden apps'], glyph: 'eye', run: () => ({ cmd: 'showAll' }) },
+      { text: 'Pick a Color', words: ['pick a color', 'color picker', 'colour picker'], note: 'Copies its code', glyph: 'picker', run: () => ({ cmd: 'pickColor' }) },
+      { text: 'Take a Break', words: ['take a break', 'breathe'], glyph: 'breaks', run: () => ({ cmd: 'breakNow' }) },
       { text: m.clean ? 'Show Desktop Files' : 'Clean Desktop', words: ['clean desktop', 'show desktop files'], glyph: 'clean', run: () => ({ cmd: 'clean' }) },
       { ...mac('dark', 'Turn On Dark Mode', 'Turn On Light Mode'), words: ['dark mode', 'light mode'], glyph: 'dark' },
       { ...mac('dockHide', 'Hide the Dock', 'Show the Dock'), words: ['hide the dock', 'show the dock'], glyph: 'dock' },
@@ -30,17 +32,28 @@ const Panel = (() => {
     if (item) return { kind: 'do', text: item[2], note: /^note/i.test(item[1]) ? 'Add to Notes' : 'Add to To-do', glyph: /^note/i.test(item[1]) ? 'notes' : 'todo', run: () => ({ patch: /^note/i.test(item[1]) ? { notes: [Sill.state.notes.trimEnd(), item[2]].filter(Boolean).join('\n') } : { todos: [...Sill.state.todos, { text: item[2].slice(0, 140), done: false }] } }) };
     return null;
   }
+  // The web comes last, so your own things always win.
+  function online(text) {
+    const q = text.toLowerCase(), [first, ...rest] = text.split(/\s+/), out = [], fill = (url, words) => url.replaceAll('%s', encodeURIComponent(words));
+    for (const l of Sill.state.links) {
+      const own = l.url.includes('%s'), name = l.name.toLowerCase();
+      if (own && rest.length && first.toLowerCase() === name.split(' ')[0]) out.push({ kind: 'web', text: rest.join(' '), note: `Search ${l.name}`, glyph: 'search', url: fill(l.url, rest.join(' ')) });
+      else if (rank(l.name, q) < 9) out.push({ kind: 'web', text: l.name, note: 'Link', glyph: 'link', url: own ? new URL(l.url.replaceAll('%s', '')).origin : l.url });
+    }
+    const address = webAddress(text), engine = ENGINES[Sill.state.engine] || ENGINES.google;
+    return { links: out.slice(0, 4), last: [...(address ? [{ kind: 'web', text, note: 'Open website', glyph: 'web', url: address }] : []), { kind: 'web', text, note: `Search ${engine[0]}`, glyph: 'web', url: fill(engine[1], text) }] };
+  }
   // Everything a search can find, in one list, so the arrow keys and Return work the same for all of it.
   function matches() {
     const q = query.trim().toLowerCase(); if (!q) return [];
-    const sum = calculate(q), said = sentence(query.trim());
-    return [...(sum === null ? [] : [{ kind: 'sum', text: sum, note: 'Copy' }]),
+    const sum = calculate(q) ?? Units(q), said = sentence(query.trim()), web = online(query.trim());
+    return [...(sum === null ? [] : [{ kind: 'sum', text: sum, note: 'Copy', glyph: Units(q) ? 'units' : 'sum' }]),
       ...best(apps, q, a => [a.name], 5).map(a => ({ kind: 'app', text: a.name, path: a.path })),
       ...(said ? [said] : []),
       ...best(commands(), q, c => c.words, 4).map(c => ({ kind: 'do', ...c })),
-      ...best(windows, q, w => [w.title, w.app], 4).filter(w => w.title !== w.app).map(w => ({ kind: 'window', text: w.title, note: w.app, path: w.path, id: w.id })),
+      ...best(windows, q, w => [w.title, w.app], 4).filter(w => w.title !== w.app).map(w => ({ kind: 'window', text: w.title, note: w.app, path: w.path, id: w.id })), ...web.links,
       ...best(Sill.state.workspaces, q, w => [w.name], 3).map(w => ({ kind: 'workspace', text: w.name, note: 'Workspace', id: w.id })),
-      ...files.map(f => ({ kind: 'file', text: f.name, note: f.folder, path: f.path }))];
+      ...files.map(f => ({ kind: 'file', text: f.name, note: f.folder, path: f.path })), ...(sum === null ? web.last : [])];
   }
   const picture = path => `<span class="p-icon" data-icon="${esc(path)}">${icons.has(path) ? `<img src="${icons.get(path)}" alt="">` : ''}</span>`;
   const glyph = name => `<span class="p-icon p-glyph">${icon(name, 18)}</span>`;
@@ -62,8 +75,9 @@ const Panel = (() => {
       <section><h2>Workspaces</h2>${s.workspaces.length ? `<ul class="p-folders">${s.workspaces.map(w => `<li><button data-workspace="${esc(w.id)}">${icon('workspace')}<span>${esc(w.name)}</span></button></li>`).join('')}</ul>` : '<p class="p-empty">Save an arrangement of windows under Windows in Sill, then bring it back here.</p>'}</section>`;
     },
     clips() {
-      if (!Sill.state.clipboard) return `<section><p class="p-empty">Keeps the last 40 pieces of text you copy, until you quit Sill. Nothing is saved to disk, and passwords from password managers are skipped.</p><button class="p-action" data-clips-on>Turn On</button></section>`;
-      return `<section><h2>Copied<button class="p-link" data-clips-clear${clips.length ? '' : ' hidden'}>Clear</button></h2>${clips.length ? `<ul class="p-clips">${clips.map((c, i) => `<li><button data-clip="${i}">${esc(c.trim().slice(0, 220))}</button></li>`).join('')}</ul>` : '<p class="p-empty">Text you copy from now on shows up here.</p>'}</section>`;
+      const kept = Sill.state.swatches, colors = `<section><h2>Colors<button class="p-link" data-pick>Pick…</button></h2>${kept.length ? `<div class="p-swatches">${kept.map(c => `<button data-swatch="${c}" title="Copy ${c}" aria-label="Copy ${c}" style="--c:${c}"></button>`).join('')}</div>` : '<p class="p-empty">Pick a color from anywhere on the screen.</p>'}</section>`;
+      if (!Sill.state.clipboard) return `${colors}<section><h2>Copied</h2><p class="p-empty">Keeps the last 40 pieces of text you copy, until you quit Sill. Nothing is saved to disk, and passwords from password managers are skipped.</p><button class="p-action" data-clips-on>Turn On</button></section>`;
+      return `${colors}<section><h2>Copied<button class="p-link" data-clips-clear${clips.length ? '' : ' hidden'}>Clear</button></h2>${clips.length ? `<ul class="p-clips">${clips.map((c, i) => `<li><button data-clip="${i}">${esc(c.trim().slice(0, 220))}</button></li>`).join('')}</ul>` : '<p class="p-empty">Text you copy from now on shows up here.</p>'}</section>`;
     },
   };
   function body() {
@@ -76,7 +90,7 @@ const Panel = (() => {
   const bar = () => Object.entries({ home: 'Home', windows: 'Open', clips: 'Clipboard' }).map(([id, name]) => `<button role="tab" data-tab="${id}" aria-selected="${id === tab}">${name}</button>`).join('');
   function render(root) {
     applyTheme(root, { ...Sill.state.style, card: 'glass' }, Sill.state.background);
-    root.innerHTML = `<div class="p-search">${icon('search')}<input id="p-query" placeholder="Search or calculate" aria-label="Search apps, windows and files, or calculate" role="combobox" aria-expanded="${!!query}" aria-controls="p-results" spellcheck="false" autocomplete="off"></div><div class="p-tabs" role="tablist">${bar()}</div><div class="p-body">${body()}</div><p class="p-error" role="status"></p><button class="p-more" data-settings>${icon('sliders', 16)}Customize…</button>`;
+    root.innerHTML = `<div class="p-search">${icon('search')}<input id="p-query" placeholder="Search or type a command" aria-label="Search apps, windows and files, or calculate" role="combobox" aria-expanded="${!!query}" aria-controls="p-results" spellcheck="false" autocomplete="off"></div><div class="p-tabs" role="tablist">${bar()}</div><div class="p-body">${body()}</div><p class="p-error" role="status"></p><button class="p-more" data-settings>${icon('sliders', 16)}Customize…</button>`;
     loadIcons(root);
   }
   function redraw(root) {
@@ -109,6 +123,7 @@ const Panel = (() => {
       if (!r) return;
       if (r.kind === 'do') { const w = r.run(); if (w.patch) { Sill.patch(w.patch); Sill.call('hidePanel'); } else { ask(w.cmd, w.args); if (!['tile'].includes(w.cmd)) Sill.call('hidePanel'); } }
       else if (r.kind === 'sum') ask('copy', { text: r.text });
+      else if (r.kind === 'web') ask('web', { url: r.url });
       else if (r.kind === 'window') ask('jump', { id: r.id });
       else if (r.kind === 'workspace') bring(r.id);
       else ask('open', { path: r.path });
@@ -140,6 +155,8 @@ const Panel = (() => {
       else if (d.jump) ask('jump', { id: +d.jump });
       else if (d.workspace) bring(d.workspace);
       else if (d.clip) ask('copy', { text: clips[d.clip] });
+      else if ('pick' in d) ask('pickColor');
+      else if (d.swatch) ask('copy', { text: d.swatch });
       else if ('clipsOn' in d) { await Sill.patch({ clipboard: true }); redraw(root); }
       else if ('clipsClear' in d) { await Sill.call('clearClips'); clips = []; redraw(root); }
       else if ('allow' in d) ask('askWindows');
@@ -155,7 +172,7 @@ const Panel = (() => {
       else if (d.switch === 'awake') ask('awake', { on: !Sill.mac.awake });
       else if (d.switch) ask('mac', { changes: { [d.switch]: !Sill.mac[d.switch] } });
     });
-    Sill.on('state', c => { if (c.style || c.background) applyTheme(root, { ...Sill.state.style, card: 'glass' }, Sill.state.background); setSide(); if (['pins', 'folders', 'gadgetsHidden', 'workspaces', 'clipboard'].some(k => k in c)) redraw(root); });
+    Sill.on('state', c => { if (c.style || c.background) applyTheme(root, { ...Sill.state.style, card: 'glass' }, Sill.state.background); setSide(); if (['pins', 'folders', 'gadgetsHidden', 'workspaces', 'clipboard', 'swatches'].some(k => k in c)) redraw(root); });
     Sill.on('mac', () => redraw(root));
     Sill.on('panel', async ({ open, focus }) => {
       if (!open) return;

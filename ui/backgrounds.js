@@ -79,6 +79,7 @@ const Backgrounds = (() => {
     strata: { seed: 3, name: 'Canyon', palettes: [['#2a1030', '#7c2b52', '#e2654a', '#f6c178', '#fff4e0'], ['#0c2a2e', '#1d5c5c', '#7fb3a0', '#e8dcc0', '#ffffff'], ['#121826', '#2a3f66', '#6f8fbf', '#dfe3ea', '#ffffff'], ['#141416', '#2c2c31', '#55545c', '#b8b2ac', '#ffffff']] },
     clouds: { seed: 5, name: 'Clouds', palettes: [['#2b4a7c', '#f0b79a', '#c98f9a', '#4a4f7a', '#ffe0b8'], ['#5f93c4', '#dfe8ee', '#cfd8e2', '#7c95b5', '#fff8ec'], ['#0b1430', '#2f3f6e', '#4a5a8c', '#0d1530', '#dfe6ff'], ['#3b2a4a', '#b0708a', '#8a5a80', '#2a2040', '#ffc0a0']] },
     rain: { seed: 8, name: 'Rain', palettes: [['#070b16', '#1c2744', '#3f8fc4', '#d2486a', '#ffb062'], ['#120a14', '#3a1e3c', '#e0569a', '#4fb0c8', '#ffd08a'], ['#0a1210', '#1f3a34', '#4fae8c', '#e8a24a', '#ffe2b0'], ['#0b0b0d', '#26262b', '#8a8a92', '#5a5a62', '#f2e6d4']] },
+    peaks: { seed: 9, name: 'Peaks', palettes: [['#5d86ad', '#f3cdb2', '#7d8fb0', '#26344f', '#ffe9c9'], ['#1b2350', '#d98a8e', '#6a5a8c', '#1a1838', '#ffd2a0'], ['#9db8c6', '#e9ece8', '#8fa3ad', '#33464f', '#ffffff'], ['#070d22', '#33508a', '#3c4f80', '#070b1c', '#e6eeff']] },
     tide: { seed: 7, name: 'Contours', palettes: [['#0b2f35', '#5fa39b', '#d9e6c8', '#1c5a5c', '#f0b35a'], ['#101114', '#5a5b63', '#d8d3c8', '#1d1e23', '#e08a5a'], ['#ece6da', '#b3a58d', '#6d4c36', '#ddd2bd', '#b4472e'], ['#2b1c2e', '#a2688a', '#f1c6b0', '#5a2f50', '#f1c6b0']] },
     photo: { seed: 1, name: 'Your Picture', palettes: [['#e8e6e1', '#a9a59d', '#6d6a64', '#2a2927', '#c98a4b']] },
   };
@@ -157,5 +158,26 @@ const Backgrounds = (() => {
     const vivid = [...all].sort((a, b) => { const s = x => { const v = rgb(x); return Math.max(...v) - Math.min(...v); }; return s(b) - s(a); })[0];
     return [0.03, 0.3, 0.6, 0.97].map(q => all[Math.floor(q * (all.length - 1))]).concat(vivid);
   }
-  return { kinds, paint, setPhoto, photoColors, hasPhoto: () => !!photo, mix, light };
+  // Five colors from any picture, put in the order a background expects: its darkest goes where that one is darkest.
+  async function borrow(data, kind) {
+    const image = new Image(); image.src = data; await image.decode();
+    const s = document.createElement('canvas'); s.width = 48; s.height = 32;
+    const c = s.getContext('2d'); c.drawImage(image, 0, 0, 48, 32);
+    const d = c.getImageData(0, 0, 48, 32).data, dots = [];
+    for (let i = 0; i < d.length; i += 4) dots.push([d[i], d[i + 1], d[i + 2]]);
+    const away = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+    // Start from colors far apart, so a small bright patch is not lost, then settle each on the middle of its group.
+    let centers = [dots.reduce((a, b) => b[0] + b[1] + b[2] < a[0] + a[1] + a[2] ? b : a)];
+    while (centers.length < 5) centers.push(dots.reduce((a, b) => Math.min(...centers.map(q => away(b, q))) > Math.min(...centers.map(q => away(a, q))) ? b : a));
+    for (let turn = 0; turn < 8; turn++) {
+      const sums = centers.map(() => [0, 0, 0, 0]);
+      for (const p of dots) { let near = 0; for (let i = 1; i < 5; i++) if (away(p, centers[i]) < away(p, centers[near])) near = i; for (let q = 0; q < 3; q++) sums[near][q] += p[q]; sums[near][3]++; }
+      centers = sums.map((v, i) => v[3] ? [v[0] / v[3], v[1] / v[3], v[2] / v[3]] : centers[i]);
+    }
+    const found = centers.map(p => '#' + p.map(v => Math.round(v).toString(16).padStart(2, '0')).join('')).sort((a, b) => light(a) - light(b));
+    const places = kinds[kind].palettes[0].map((hex, i) => [light(hex), i]).sort((a, b) => a[0] - b[0]), out = [];
+    places.forEach(([, i], rank) => { out[i] = found[rank]; });
+    return out;
+  }
+  return { kinds, paint, setPhoto, photoColors, borrow, hasPhoto: () => !!photo, mix, light };
 })();

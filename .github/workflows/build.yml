@@ -29,6 +29,8 @@ jobs:
         # Draws every screen and tries every part that needs no permission, on a real Mac.
         run: |
           mkdir -p shots
+          # A test Mac has nothing open, and dimming needs a window to sit behind.
+          open -a TextEdit README.md && sleep 5
           build/Sill.app/Contents/MacOS/Sill --selftest "$PWD/shots" || { cat shots/report.txt; exit 1; }
           cat shots/report.txt
           rm -rf shots/Data shots/Desk

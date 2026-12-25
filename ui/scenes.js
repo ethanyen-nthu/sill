@@ -183,9 +183,37 @@ vec3 rain(vec2 uv) {
   return mix(fog, near, w.z);
 }
 
+// ---- Peaks: snowy ranges fading into the morning haze
+float rock(vec2 p) {
+  p += vec2(r1(14.) * 80., r1(15.) * 80.); float s = 0., a = .5, w = 1.;
+  for (int i = 0; i < 8; i++) { float n = 1. - abs(noise(p) * 2. - 1.); n *= n; s += a * n * w; w = clamp(n * 1.5, 0., 1.); p = turn(.7) * p * 2.02 + 11.3; a *= .5; }
+  return s;
+}
+vec3 peaks(vec2 uv) {
+  vec2 sun = vec2(-.42 + .84 * r1(16.), .23); float d = length(uv - sun);
+  vec3 c = mix(k[1], k[0], pow(smoothstep(-.1, .62, uv.y), .7));
+  float streak = fbm(vec2(uv.x * 1.6, uv.y * 9.) + 4., 5); c = mix(c, mix(k[1], k[4], .5), smoothstep(.45, .75, streak) * .38 * smoothstep(-.05, .2, uv.y));
+  c += k[4] * exp(-d * 4.5) * .3; c = mix(c, k[4] * 1.05, smoothstep(.0475, .0462, d));
+  for (int i = 0; i < 5; i++) {
+    float f = float(i), far = 1. - f / 4., zoom = mix(1.05, 2.7, far);
+    float x = uv.x * zoom + r1(f + 30.) * 40., base = mix(-.64, -.04, pow(far, .85)), tall = mix(.44, .3, far);
+    float top = base + tall * rock(vec2(x, f * 7.3)) * (.62 + .55 * noise(vec2(x * .6, f * 3.1 + 40.)));
+    float down = top - uv.y; if (down < -.004) continue;
+    // Below the skyline the same rock is read as a slope, so ridges run down the face and catch the sun.
+    vec2 q = vec2(x, f * 7.3) + vec2(down * .55, down * zoom * 1.25); float e = .006, h = rock(q);
+    float side = (rock(q + vec2(e, 0)) - h) / e, lit = clamp(.5 + side * .42 * (sun.x < 0. ? -1. : 1.), 0., 1.);
+    float high = smoothstep(mix(.2, .1, far), 0., down + (h - .5) * .16) * smoothstep(.25, .75, h + .22), snow = smoothstep(.4, .7, high) * mix(.55, 1., far);
+    vec3 m = mix(k[3], k[2], mix(.02, .3, far) + mix(.42, .6, far) * lit); m = mix(m, mix(k[2] * 1.05, mix(k[1], vec3(1), .45), .25 + .75 * lit), snow * .85) + k[4] * lit * lit * .14;
+    float haze = clamp(far * .74 + smoothstep(.0, .42, down) * mix(.42, .8, far), 0., .97);
+    vec3 mist = mix(k[1], k[4], .16 * exp(-abs(uv.x - sun.x) * 1.6)); m = mix(m, mist, haze);
+    c = mix(c, m, smoothstep(-.0011, .0011, down));
+  }
+  return c;
+}
+
 vec3 look(vec2 px) {
   vec2 uv = (px - .5 * size) / size.y;
-  return scene == 0 ? silk(uv * 2.) : scene == 1 ? dunes(uv) : scene == 2 ? sea(uv) : scene == 3 ? strata(uv * 1.25) : scene == 4 ? clouds(uv) : rain(uv);
+  return scene == 0 ? silk(uv * 2.) : scene == 1 ? dunes(uv) : scene == 2 ? sea(uv) : scene == 3 ? strata(uv * 1.25) : scene == 4 ? clouds(uv) : scene == 5 ? rain(uv) : peaks(uv);
 }
 void main() {
   vec2 px = gl_FragCoord.xy + offset; vec3 c = vec3(0); int n = samples;
@@ -197,7 +225,7 @@ void main() {
 }`;
 
 const Scenes = (() => {
-  const ids = ['silk', 'dunes', 'sea', 'strata', 'clouds', 'rain'];
+  const ids = ['silk', 'dunes', 'sea', 'strata', 'clouds', 'rain', 'peaks'];
   let gl, at, broken = false;
   function start() {
     const canvas = document.createElement('canvas');

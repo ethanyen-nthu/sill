@@ -1,0 +1,47 @@
+{
+  "name": "Blue Hour",
+  "author": "Sill",
+  "background": {
+    "kind": "peaks",
+    "colors": [
+      "#070d22",
+      "#33508a",
+      "#3c4f80",
+      "#070b1c",
+      "#e6eeff"
+    ],
+    "seed": 2,
+    "dim": 0,
+    "blur": 0,
+    "grain": 0,
+    "bar": false
+  },
+  "style": {
+    "card": "glass",
+    "radius": 24,
+    "face": "poster",
+    "tone": "dark",
+    "accent": "#a9c4ff"
+  },
+  "clock": "words",
+  "dark": true,
+  "accent": 4,
+  "gadgets": {
+    "clock": {
+      "x": 0.04,
+      "y": 0.08,
+      "size": 1,
+      "bare": true
+    },
+    "todo": {
+      "x": 0.985,
+      "y": 0.03,
+      "size": 1
+    },
+    "sound": {
+      "x": 0.985,
+      "y": 0.95,
+      "size": 1
+    }
+  }
+}

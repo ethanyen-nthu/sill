@@ -44,6 +44,7 @@
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.drop != null) Sill.patch({ todos: Sill.state.todos.filter((_, i) => i !== +b.dataset.drop) });
     if (b.dataset.minutes) Sill.call('timer', { minutes: +b.dataset.minutes });
+    if (b.dataset.habit) { const habits = copy(Sill.state.habits), h = habits[b.dataset.habit], day = b.dataset.day; h.days = h.days.includes(day) ? h.days.filter(d => d !== day) : [...h.days, day].sort().slice(-400); Sill.patch({ habits }); }
     if (b.dataset.sound) { Gadgets.toggleSound(b.dataset.sound); paint(); }
     if (b.dataset.music) { Sill.call('music', { action: b.dataset.music }); setTimeout(refresh, 500); }
     if ('calendar' in b.dataset) { Sill.call('askCalendar'); let tries = 0; const again = setInterval(() => { refresh(); if (++tries > 30) clearInterval(again); }, 2000); }

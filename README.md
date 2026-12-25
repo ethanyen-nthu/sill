@@ -6,13 +6,15 @@
 
 ## What it does
 
-- **Looks.** Twelve complete setups that change the background, gadgets, light or dark mode and accent color together. Save your own and share it as a small file. A fresh variation of your background can appear every day.
-- **Backgrounds.** Clouds, rain on glass, dunes, sea, silk, canyon and contours, drawn for your screen's exact size. Recolor them, or make a new variation. Your own photos work too.
-- **Gadgets.** Clock, calendar, weather, next events, music, photo, world clock, countdown, to-do, notes, timer, Mac stats and calming sounds, in real Mac glass on your desktop.
+- **Looks.** Fifteen complete setups that change the background, gadgets, light or dark mode and accent color together. Save your own and share it as a small file. A fresh variation of your background can appear every day.
+- **Backgrounds.** Snowy peaks, clouds, rain on glass, dunes, sea, silk, canyon and contours, drawn for your screen's exact size. Recolor them, take the colors from one of your pictures, or make a new variation. Your own photos work too.
+- **Gadgets.** Clock, calendar, weather, next events, music, photo, world clock, countdown, to-do, habits, notes, timer, Mac stats and calming sounds, in real Mac glass on your desktop.
 - **Folder colors.** Tint any folder and add a letter or emoji.
 - **Day and night.** Two looks that swap at the times you choose.
-- **Side panel.** Press <kbd>⌥ Space</kbd> or rest the pointer on the screen edge. One search finds apps, open windows and files, and does sums. It also lists your open windows and can remember what you copied.
+- **Side panel.** Press <kbd>⌥ Space</kbd> or rest the pointer on the screen edge. One search finds apps, open windows and files, does sums, converts units (`10 km to mi`) and searches the web or your own links (`youtube lofi`). It also lists your open windows and can remember what you copied.
 - **Focus.** One app at a time: others step back when you switch, and everything behind the front window dims. Run it for 25 or 50 minutes, or until you end it.
+- **Breaks.** A calm screen with a breathing circle, as often as you like. It waits during calls, videos and timed Focus sessions, and starts over when you have been away.
+- **Color picker.** Pick a color from anywhere on the screen. Its code is copied, and the last twelve are kept.
 - **Background apps.** See what is open, then hide or quit it. Apps you have not used for a while can hide themselves.
 - **Commands.** Type `dark mode`, `timer 10`, `todo buy milk`, `left half` or the name of a look, and press Return.
 - **Workspaces.** Save where your windows sit, then bring the whole arrangement back, opening apps that are closed.
@@ -27,6 +29,8 @@
 | Day and night | Folder colors |
 | --- | --- |
 | ![A preview split between a dune look by day and a sea look by night](docs/day-and-night.webp) | ![A green folder with twelve colors to choose from](docs/folder-colors.webp) |
+| **First Light, one of the new Peaks looks** | **Breaks** |
+| ![Snowy mountains in morning haze with a clock, weather and habits on top](docs/first-light.webp) | ![A blurred break screen with a breathing circle](docs/breaks.webp) |
 
 Pictures are drawn from the app's own screens with sample data.
 
@@ -64,9 +68,10 @@ Each one is asked for only when you use the feature.
 
 ## Your data
 
-Everything stays in `~/Library/Application Support/Sill`. The clipboard list is off until you turn it on, is kept in memory only, and skips passwords that password managers mark as private. Sill goes online only for these:
+Everything stays in `~/Library/Application Support/Sill`. The clipboard list is off until you turn it on, is kept in memory only, and skips passwords that password managers mark as private. Sill itself goes online only for these:
 
 - **Weather and city search:** [Open-Meteo](https://open-meteo.com) receives the location of the city, or the name you search for. The first time, it looks up the city your time zone is named after.
+- **Web search:** your words go to the search engine you chose, in your browser, only when you pick a web result.
 - **Album art:** if you use the Music gadget with Spotify, the cover loads from Spotify.
 
 ## Scripts and Shortcuts
@@ -83,7 +88,7 @@ The easiest way to help is to [share a look](CONTRIBUTING.md#share-a-look-no-cod
 
 ## Testing
 
-`Sill --selftest <folder>` tries Sill on a real Mac: it draws every screen and gadget, hides and quits a background app (Calculator), dims the screen for a moment, sorts test files and puts them back. It writes a report and pictures to the folder and leaves your settings, background, files and clipboard alone. Every change on GitHub runs it too.
+`Sill --selftest <folder>` tries Sill on a real Mac: it draws every screen and gadget, hides and quits a background app (Calculator), dims the screen for a moment, shows a break screen for a second, sorts test files and puts them back. It writes a report and pictures to the folder and leaves your settings, background, files and clipboard alone. Every change on GitHub runs it too.
 
 ## Remove it
 

@@ -33,6 +33,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DayNight.start()
         Clipboard.sync()
         Focus.start()
+        Breaks.sync()
         Studio.start()
 
         Tiler.lastApp = NSWorkspace.shared.frontmostApplication
@@ -80,6 +81,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mac["clean"] = CleanDesktop.on
         mac["focus"] = Focus.on
         mac["focusEnds"] = Focus.ends.map { $0.timeIntervalSince1970 * 1000 } ?? 0
+        mac["displayHolder"] = Breaks.holder ?? ""
         mac["loginItem"] = SMAppService.mainApp.status == .enabled
         mac["windowsAllowed"] = Tiler.allowed
         mac["canRestore"] = Store.shared.state["originals"] != nil
@@ -93,6 +95,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if ["panelKey", "windowKeys", "windowModifier", "keys", "workspaces"].contains(where: { changes[$0] != nil }) { reloadHotkeys() }
         if changes["clipboard"] != nil { Clipboard.sync() }
         if changes["focus"] != nil { Focus.settingsChanged() }
+        if changes["breaks"] != nil { Breaks.sync() }
         broadcast("state", changes)
     }
 
@@ -211,6 +214,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func toggleFocus() { Focus.set(!Focus.on) }
     @objc private func hideOthers() { Focus.hideOthers() }
+    @objc private func pickColor() { Picker.pick() }
+    @objc private func takeBreak() { Breaks.show() }
     @objc private func toggleClean() { CleanDesktop.toggle() }
     @objc private func togglePanel() { panel?.toggle() }
     @objc private func toggleGadgets() {
@@ -256,6 +261,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(item("Side Panel", #selector(togglePanel), mine: true))
         menu.addItem(item("Focus", #selector(toggleFocus), mine: true))
         menu.addItem(item("Hide Other Apps", #selector(hideOthers), mine: true))
+        menu.addItem(item("Pick a Color", #selector(pickColor), mine: true))
+        menu.addItem(item("Take a Break", #selector(takeBreak), mine: true))
         menu.addItem(item("Clean Desktop", #selector(toggleClean), mine: true))
         menu.addItem(item("Show or Hide Gadgets", #selector(toggleGadgets), mine: true))
         menu.addItem(.separator())

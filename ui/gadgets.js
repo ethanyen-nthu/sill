@@ -80,6 +80,11 @@ const Gadgets = (() => {
     sound() {
       return `<div class="g-sounds">${[['rain', 'Rain', 'rain'], ['waves', 'Waves', 'waves'], ['wind', 'Wind', 'wind'], ['deep', 'Deep', 'sound']].map(([id, name, glyph]) => `<button class="g-button" data-sound="${id}" aria-pressed="${playing === id}">${icon(glyph, 22)}<small>${name}</small></button>`).join('')}</div><input type="range" class="g-volume" data-volume min="0" max="1" step=".02" value="${volume}" aria-label="Volume" style="--fill:${volume}">`;
     },
+    habits(s, now) {
+      const week = Array.from({ length: 7 }, (_, i) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6 + i, 12)), full = d => d.toLocaleDateString('en-GB', { weekday: 'long' });
+      const rows = s.habits.map((h, i) => { const n = streak(h.days, now); return `<li><span class="g-habit">${esc(h.name)}${n > 1 ? `<small>${n} days</small>` : ''}</span>${week.map(d => { const on = h.days.includes(dayKey(d)); return `<button class="g-mark" data-habit="${i}" data-day="${dayKey(d)}" aria-pressed="${on}" aria-label="${esc(h.name)}, ${full(d)}">${on ? icon('check', 13) : ''}</button>`; }).join('')}</li>`; }).join('');
+      return `<h2 class="g-title">Habits</h2>${rows ? `<ul class="g-week"><li aria-hidden="true"><span></span>${week.map((d, i) => `<i${i === 6 ? ' class="g-now-day"' : ''}>${full(d)[0]}</i>`).join('')}</li>${rows}</ul>` : '<p class="g-empty">Add a habit in Sill.</p>'}`;
+    },
     timer(s, now) {
       if (s.timer) {
         const left = Math.max(0, Math.ceil((s.timer.end - now) / 1000)), part = left / (s.timer.minutes * 60);

@@ -109,6 +109,13 @@ enum Wallpaper {
     static func pickFrame() -> Bool { pick("Choose a picture for the Photo gadget", to: frame, largest: 1200) }
     static func frameData() -> String? { read(frame) }
 
+    /// A small copy of a picture, only to read its colors. Nothing is saved.
+    static func pickForColors() -> String? {
+        let place = FileManager.default.temporaryDirectory.appendingPathComponent("sill-colors.jpg")
+        defer { try? FileManager.default.removeItem(at: place) }
+        return pick("Choose a picture to take colors from", to: place, largest: 400) ? read(place) : nil
+    }
+
     private static func pick(_ message: String, to place: URL, largest: CGFloat) -> Bool {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
