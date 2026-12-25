@@ -115,10 +115,18 @@ enum SelfTest {
         if let front {
             Dimmer.watching = front
             Dimmer.start(level: 0.2)
-            await wait(0.9)
-            let mine = Set(Dimmer.windowNumbers), order = Dimmer.stack()
-            let window = order.firstIndex { $0.owner == front && !mine.contains($0.number) } ?? -5, shade = order.firstIndex { mine.contains($0.number) } ?? -1
-            check("dims just behind the front window", shade == window + 1, "window \(window), shade \(shade) of \(order.count)")
+            // Other windows may open or close meanwhile, and the shade follows. It has to end up right and stay there.
+            await wait(0.3)
+            let mine = Set(Dimmer.windowNumbers)
+            var steady = 0, seen: [String] = []
+            for _ in 0..<16 where steady < 4 {
+                await wait(0.3)
+                let order = Dimmer.stack()
+                let window = order.firstIndex { $0.owner == front && !mine.contains($0.number) } ?? -5, shade = order.firstIndex { mine.contains($0.number) } ?? -1
+                steady = shade == window + 1 ? steady + 1 : 0
+                seen.append("\(window)/\(shade)")
+            }
+            check("dims just behind the front window", steady >= 4, "window/shade: \(seen.joined(separator: " ")), front \(NSRunningApplication(processIdentifier: front)?.localizedName ?? "?")")
             Dimmer.stop()
             Dimmer.watching = nil
             await wait(1.2)
@@ -220,7 +228,12 @@ enum SelfTest {
 
         for id in Desk.ids {
             let gadget = open("gadget.html", id, NSSize(width: 420, height: 260))
-            await wait(1.6)
+            // A slow Mac needs longer to load the page.
+            for _ in 0..<40 {
+                await wait(0.3)
+                if (Int(await ask(gadget, "window.SELFTEST ? (document.querySelector('#gadget')?.innerHTML.length || 0) : 0")) ?? 0) > 60 { break }
+            }
+            await wait(0.6)
             let problems = await ask(gadget, "SELFTEST.join(' | ')"), filled = await ask(gadget, "document.querySelector('#gadget').innerHTML.length")
             check("gadget \(id)", problems == "" && (Int(filled) ?? 0) > 60, problems)
             await picture(gadget, "gadget-\(id)", folder)

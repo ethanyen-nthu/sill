@@ -51,14 +51,17 @@ enum Breaks {
     }
 
     /// Apps showing a video, a call or a presentation ask macOS to keep the display on. This is the name of one that does.
-    /// Sill's own Keep Awake does not count.
+    /// Sill's own Keep Awake does not count, and neither do other tools that only keep a Mac awake.
+    private static let awakeTools: Set<String> = ["caffeinate", "Amphetamine", "KeepingYouAwake", "Lungo", "Theine", "Caffeine", "powerd"]
     static var holder: String? {
         var found: Unmanaged<CFDictionary>?
         guard IOPMCopyAssertionsByProcess(&found) == kIOReturnSuccess, let all = found?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return nil }
         let mine = ProcessInfo.processInfo.processIdentifier
         for (owner, held) in all where owner.int32Value != mine {
             guard let one = held.first(where: { ["PreventUserIdleDisplaySleep", "NoDisplaySleepAssertion"].contains($0["AssertType"] as? String ?? "") }) else { continue }
-            return NSRunningApplication(processIdentifier: owner.int32Value)?.localizedName ?? one["Process Name"] as? String ?? "Another app"
+            let process = one["Process Name"] as? String ?? ""
+            if awakeTools.contains(process) { continue }
+            return NSRunningApplication(processIdentifier: owner.int32Value)?.localizedName ?? (process.isEmpty ? "Another app" : process)
         }
         return nil
     }
