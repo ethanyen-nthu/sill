@@ -24,7 +24,7 @@ Use `hash()` for randomness. It gives the same picture on every graphics chip.
 
 1. Add its drawing function to `draw` in [`ui/gadgets.js`](ui/gadgets.js). It returns HTML. Pass anything a person typed through `esc()`.
 2. Add its name in `GADGETS` and a starting place in `DEFAULTS.positions`, both in `ui/core.js`, and an icon in `ui/icons.js`.
-3. Add its id to `IDS` in `ui/looks.js` and to `Desk.ids` in `native/Desk.swift`.
+3. Add its id to `IDS` in `ui/looks.js` and to `Desk.ids` in `native/Desk.swift`. The self-test then covers it too.
 
 If it needs something from the Mac, add a command in `native/Commands.swift`.
 
@@ -33,6 +33,7 @@ If it needs something from the Mac, add a command in `native/Commands.swift`.
 ```
 ./build.sh install     # build for this Mac, install and open
 node --test tests/*.test.js     # check the look files
+build/Sill.app/Contents/MacOS/Sill --selftest /tmp/sill-test     # try the app itself
 ```
 
 ## House rules

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Studio</title></head><body>
+<script src="icons.js"></script><script src="scenes.js"></script><script src="backgrounds.js"></script><script src="looks.js"></script><script src="core.js"></script>
+<script>
+// Runs out of sight: draws one background or look, hands it to the app and is closed.
+(async () => {
+  await Sill.start();
+  try {
+    if (window.SILL_ID.startsWith('look:')) {
+      const id = window.SILL_ID.slice(5);
+      if (Studio.looks()[id]?.background.kind === 'photo') await Backgrounds.setPhoto(await Sill.call('photo'));
+      await Studio.apply(id);
+    } else if (Sill.state.background) await Studio.setBackground({ ...Sill.state.background, seed: 1 + Math.floor(Math.random() * 1e6) });
+  } finally { Sill.call('studioDone'); }
+})();
+</script></body></html>

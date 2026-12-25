@@ -33,8 +33,8 @@ const Sill = (() => {
     async start() {
       const first = await api.call('boot'); api.saved = first.state;
       api.state = { ...copy(DEFAULTS), ...first.state };
-      api.state.gadgets = { ...copy(DEFAULTS.gadgets), ...api.state.gadgets };
-      api.state.positions = { ...copy(DEFAULTS.positions), ...api.state.positions };
+      // Settings saved by an older version may miss newer parts, so each group is filled in from the defaults.
+      for (const [key, value] of Object.entries(DEFAULTS)) if (value && typeof value === 'object' && !Array.isArray(value)) api.state[key] = { ...copy(value), ...api.state[key] };
       api.screens = first.screens; api.mac = first.mac; api.dock = first.dock || []; api.shared = first.looks || []; api.wanted = first.wanted || null;
     },
   };
@@ -44,7 +44,7 @@ const Sill = (() => {
 const GADGETS = {
   clock: { name: 'Clock' }, calendar: { name: 'Calendar' }, weather: { name: 'Weather' }, system: { name: 'This Mac' },
   todo: { name: 'To-do' }, notes: { name: 'Notes' }, timer: { name: 'Timer' },
-  music: { name: 'Music' }, photo: { name: 'Photo' }, world: { name: 'World Clock' }, countdown: { name: 'Countdown' }, sound: { name: 'Sounds' },
+  music: { name: 'Music' }, photo: { name: 'Photo' }, world: { name: 'World Clock' }, countdown: { name: 'Countdown' }, sound: { name: 'Sounds' }, events: { name: 'Up Next' },
 };
 const FACES = {
   sf: { name: 'San Francisco', css: '-apple-system', weight: 600 },
@@ -55,11 +55,12 @@ const FACES = {
 const DEFAULTS = {
   style: { face: 'sf', tone: 'dark', card: 'glass', accent: '#ffc9a0', radius: 24 },
   gadgets: Object.fromEntries(Object.keys(GADGETS).map(id => [id, { on: false, size: 1 }])),
-  positions: { clock: { x: 0.02, y: 0.02 }, calendar: { x: 0.98, y: 0.02 }, weather: { x: 0.02, y: 0.5 }, system: { x: 0.98, y: 0.55 }, todo: { x: 0.7, y: 0.95 }, notes: { x: 0.02, y: 0.95 }, timer: { x: 0.5, y: 0.95 }, music: { x: 0.02, y: 0.95 }, photo: { x: 0.98, y: 0.02 }, world: { x: 0.5, y: 0.02 }, countdown: { x: 0.5, y: 0.5 }, sound: { x: 0.98, y: 0.95 } },
+  positions: { clock: { x: 0.02, y: 0.02 }, calendar: { x: 0.98, y: 0.02 }, weather: { x: 0.02, y: 0.5 }, system: { x: 0.98, y: 0.55 }, todo: { x: 0.7, y: 0.95 }, notes: { x: 0.02, y: 0.95 }, timer: { x: 0.5, y: 0.95 }, music: { x: 0.02, y: 0.95 }, photo: { x: 0.98, y: 0.02 }, world: { x: 0.5, y: 0.02 }, countdown: { x: 0.5, y: 0.5 }, sound: { x: 0.98, y: 0.95 }, events: { x: 0.02, y: 0.3 } },
   clock: { kind: 'digital', day24: true, monday: true }, weather: { place: null, unit: 'c' },
   world: [{ name: 'London', tz: 'Europe/London' }, { name: 'New York', tz: 'America/New_York' }], countdown: { name: 'New Year', date: '' }, frame: 0,
   dayNight: { on: false, day: 'dunes', night: 'sea', dayAt: '07:00', nightAt: '18:00' },
-  keys: {}, workspaces: [], clipboard: false, seen: '',
+  keys: {}, workspaces: [], clipboard: false, seen: '', fresh: 'off', filesAsked: false,
+  focus: { hide: true, dim: true, clean: false, level: 0.45, idle: 0, keep: [] },
   notes: '', todos: [], pins: [], folders: [], myLooks: [],
   everySpace: true, gadgetsHidden: false, panelSide: 'right', panelEdge: true, panelKey: true,
   windowKeys: true, windowModifier: 'ctrl-opt', windowGap: 10,
@@ -115,11 +116,43 @@ const ZONES = {
   topLeft: ['Top left', 0, 0, .5, .5, 'U'], topRight: ['Top right', .5, 0, .5, .5, 'I'], bottomLeft: ['Bottom left', 0, .5, .5, .5, 'J'], bottomRight: ['Bottom right', .5, .5, .5, .5, 'K'],
   leftThird: ['Left third', 0, 0, 1 / 3, 1, 'D'], middleThird: ['Middle third', 1 / 3, 0, 1 / 3, 1, 'F'], rightThird: ['Right third', 2 / 3, 0, 1 / 3, 1, 'G'],
   fill: ['Fill the screen', 0, 0, 1, 1, '↩'], center: ['Center', .15, .08, .7, .84, 'C'], nextDisplay: ['Next display', 0, 0, 0, 0, 'N'],
+  putBack: ['Put back', 0, 0, 0, 0, 'Z'], arrange: ['Arrange all', 0, 0, 0, 0, 'A'],
 };
 const zoneIcon = id => {
-  if (id === 'nextDisplay') return icon('next', 20);
+  if (id === 'nextDisplay' || id === 'putBack' || id === 'arrange') return `<span class="zone-icon">${icon({ nextDisplay: 'next', putBack: 'undo', arrange: 'gadgets' }[id], 19)}</span>`;
   const [, x, y, w, h] = ZONES[id];
   return `<svg width="28" height="19" viewBox="0 0 28 19" aria-hidden="true"><rect x=".75" y=".75" width="26.5" height="17.5" rx="3.25" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".55"/><rect x="${3 + x * 22}" y="${3 + y * 13}" width="${w * 22}" height="${h * 13}" rx="1.25" fill="currentColor"/></svg>`;
+};
+
+// Drawing and applying looks, shared by the main window and the hidden studio page.
+const Studio = {
+  // Looks that came with the app as files are checked the same way as any shared look.
+  looks() {
+    Studio.extra ||= Object.fromEntries(Sill.shared.flatMap(text => { try { const l = LookFile.clean(JSON.parse(text)); return [[`file-${l.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, l]]; } catch { return []; } }));
+    return { ...LOOKS, ...Studio.extra, ...Object.fromEntries(Sill.state.myLooks.map(l => [l.id, l])) };
+  },
+  parts(l) { const p = l.layout || layoutOf(l); return { gadgets: { ...copy(DEFAULTS.gadgets), ...p.gadgets }, positions: { ...copy(DEFAULTS.positions), ...p.positions } }; },
+  images(bg) {
+    return Sill.screens.map(s => {
+      const c = document.createElement('canvas'); c.width = Math.round(s.width * s.scale); c.height = Math.round(s.height * s.scale);
+      Backgrounds.paint(c, bg, 2, (s.menuBar || 0) * s.scale);
+      const data = c.toDataURL('image/jpeg', .94).split(',')[1]; c.width = c.height = 1;
+      return { screen: s.id, data };
+    });
+  },
+  async setBackground(bg) {
+    await Sill.call('setBackground', { images: Studio.images(bg) });
+    if (JSON.stringify(Sill.state.background) !== JSON.stringify(bg)) await Sill.patch({ background: copy(bg) });
+  },
+  async apply(id, include = { background: true, layout: true, mac: true }) {
+    const l = Studio.looks()[id]; if (!l) throw new Error('That look is gone');
+    const look = copy(l), p = Studio.parts(look);
+    if (include.background) await Studio.setBackground(look.background);
+    const changes = { look: id, style: look.style, gadgetsHidden: false };
+    if (include.layout) Object.assign(changes, { gadgets: p.gadgets, positions: p.positions, clock: { ...Sill.state.clock, kind: look.clock } });
+    await Sill.patch(changes);
+    if (include.mac) await Sill.call('mac', { changes: look.mac });
+  },
 };
 
 // Shortcuts. The numbers are the Mac's own key codes; names come from the browser's `code`, so any keyboard layout works.

@@ -23,6 +23,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var chime: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let folder = SelfTest.folder { SelfTest.run(into: folder); return }
         buildMenus()
         Store.shared.patch(["timer": NSNull()])
         desk = Desk()
@@ -31,6 +32,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         reloadHotkeys()
         DayNight.start()
         Clipboard.sync()
+        Focus.start()
+        Studio.start()
 
         Tiler.lastApp = NSWorkspace.shared.frontmostApplication
         let workspace = NSWorkspace.shared.notificationCenter
@@ -42,6 +45,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let openedAtLogin = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: 0x70726474)?.enumCodeValue == 0x6C676974
         if !openedAtLogin { openSettings() }
     }
+
+    /// Quitting must not leave apps hidden or the screen dimmed.
+    func applicationWillTerminate(_ notification: Notification) { Focus.showAll() }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { openSettings(); return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -58,7 +64,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func snapshot() -> [String: Any] {
         var state = Store.shared.state
         state.removeValue(forKey: "originals")
-        for key in ["backgroundFiles", "schedule", "phase", "tidied", "tidiedFolders"] { state.removeValue(forKey: key) }
+        for key in ["freshened", "backgroundFiles", "schedule", "phase", "tidied", "tidiedFolders"] { state.removeValue(forKey: key) }
         let screens = NSScreen.screens.map { screen -> [String: Any] in
             ["id": screen.idString, "width": Double(screen.frame.width), "height": Double(screen.frame.height),
              "scale": Double(screen.backingScaleFactor), "name": screen.localizedName,
@@ -72,6 +78,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         var mac = MacSettings.current()
         mac["awake"] = awake != nil
         mac["clean"] = CleanDesktop.on
+        mac["focus"] = Focus.on
+        mac["focusEnds"] = Focus.ends.map { $0.timeIntervalSince1970 * 1000 } ?? 0
         mac["loginItem"] = SMAppService.mainApp.status == .enabled
         mac["windowsAllowed"] = Tiler.allowed
         mac["canRestore"] = Store.shared.state["originals"] != nil
@@ -84,6 +92,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if changes["gadgets"] != nil || changes["positions"] != nil || changes["gadgetsHidden"] != nil { desk?.sync() }
         if ["panelKey", "windowKeys", "windowModifier", "keys", "workspaces"].contains(where: { changes[$0] != nil }) { reloadHotkeys() }
         if changes["clipboard"] != nil { Clipboard.sync() }
+        if changes["focus"] != nil { Focus.settingsChanged() }
         broadcast("state", changes)
     }
 
@@ -142,7 +151,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func appChanged(_ note: Notification) {
         guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        let previous = Tiler.lastApp
         Tiler.lastApp = app
+        Focus.appChanged(from: previous, to: app)
     }
 
     @objc private func spaceChanged(_ note: Notification) { Wallpaper.spaceChanged() }
@@ -198,6 +209,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func openLooks() { open("https://github.com/ethanyen-nthu/sill/tree/main/looks") }
     private func open(_ address: String) { if let url = URL(string: address) { NSWorkspace.shared.open(url) } }
 
+    @objc private func toggleFocus() { Focus.set(!Focus.on) }
+    @objc private func hideOthers() { Focus.hideOthers() }
     @objc private func toggleClean() { CleanDesktop.toggle() }
     @objc private func togglePanel() { panel?.toggle() }
     @objc private func toggleGadgets() {
@@ -241,6 +254,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let menu = NSMenu()
         menu.addItem(item("Customize…", #selector(openSettings), mine: true))
         menu.addItem(item("Side Panel", #selector(togglePanel), mine: true))
+        menu.addItem(item("Focus", #selector(toggleFocus), mine: true))
+        menu.addItem(item("Hide Other Apps", #selector(hideOthers), mine: true))
         menu.addItem(item("Clean Desktop", #selector(toggleClean), mine: true))
         menu.addItem(item("Show or Hide Gadgets", #selector(toggleGadgets), mine: true))
         menu.addItem(.separator())

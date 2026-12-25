@@ -7,7 +7,7 @@ const Gadgets = (() => {
   const longDate = d => d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
   const weatherKinds = code => code === 0 ? ['Clear', 'sun'] : code <= 2 ? ['Some cloud', 'cloudsun'] : code === 3 ? ['Overcast', 'cloud'] : code <= 48 ? ['Fog', 'fog']
     : code <= 67 || (code >= 80 && code <= 82) ? ['Rain', 'rain'] : code <= 86 ? ['Snow', 'snow'] : ['Thunderstorm', 'storm'];
-  let track = null, frame = null, playing = null, volume = .5, sound = null;
+  let agenda = null, track = null, frame = null, playing = null, volume = .5, sound = null;
   let forecast = null, forecastKey = '', forecastAt = 0, stats = null;
 
   const draw = {
@@ -68,6 +68,15 @@ const Gadgets = (() => {
       const days = Math.round((target - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5);
       return `<p class="g-left">${Math.abs(days)}</p><p class="g-date">${Math.abs(days) === 1 ? 'day' : 'days'} ${days < 0 ? 'since' : 'until'} ${esc(s.countdown.name) || 'the day'}</p>`;
     },
+    events(s, now) {
+      if (!agenda) return `<h2 class="g-title">Up Next</h2><p class="g-empty">Looking at your calendar</p>`;
+      if (!agenda.allowed) return `<h2 class="g-title">Up Next</h2><p class="g-empty g-narrow">See your next events here. Sill never changes your calendar.</p><button class="g-button g-wide" data-calendar>Show My Calendar</button>`;
+      if (!agenda.items.length) return `<h2 class="g-title">Up Next</h2><p class="g-empty">Nothing in the next 7 days</p>`;
+      const days = Math.round, clock = { hour: s.clock.day24 ? '2-digit' : 'numeric', minute: '2-digit', hour12: !s.clock.day24 };
+      const day = d => { const n = days((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5); return n <= 0 ? '' : n === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'long' }); };
+      const when = e => { const start = new Date(e.start), minutes = Math.round((e.start - now) / 6e4); if (e.allDay) return day(start) || 'All day'; if (minutes <= 0) return `Now, until ${new Date(e.end).toLocaleTimeString('en-GB', clock)}`; if (minutes < 60) return `In ${minutes} min`; return `${day(start) ? day(start) + ', ' : ''}${start.toLocaleTimeString('en-GB', clock)}`; };
+      return `<h2 class="g-title">Up Next</h2><ul class="g-agenda">${agenda.items.map(e => `<li><i style="background:${/^#[0-9a-f]{6}$/i.test(e.color) ? e.color : '#8c8c8c'}"></i><div><b>${esc(e.title)}</b><span>${when(e)}</span></div></li>`).join('')}</ul>`;
+    },
     sound() {
       return `<div class="g-sounds">${[['rain', 'Rain', 'rain'], ['waves', 'Waves', 'waves'], ['wind', 'Wind', 'wind'], ['deep', 'Deep', 'sound']].map(([id, name, glyph]) => `<button class="g-button" data-sound="${id}" aria-pressed="${playing === id}">${icon(glyph, 22)}<small>${name}</small></button>`).join('')}</div><input type="range" class="g-volume" data-volume min="0" max="1" step=".02" value="${volume}" aria-label="Volume" style="--fill:${volume}">`;
     },
@@ -106,6 +115,7 @@ const Gadgets = (() => {
     if (!reply.ok) throw new Error('The city search did not answer');
     return ((await reply.json()).results || []).map(r => ({ name: r.name, region: [r.admin1, r.country].filter(Boolean).join(', '), lat: r.latitude, lon: r.longitude, tz: r.timezone }));
   }
+  async function loadAgenda() { agenda = await Sill.call('events'); }
   async function loadTrack() { track = await Sill.call('track'); }
   async function loadFrame() { frame = await Sill.call('framePhoto'); }
 
@@ -134,5 +144,5 @@ const Gadgets = (() => {
   }
   function setVolume(value) { volume = value; if (sound) sound.gain.gain.setTargetAtTime(value, sound.audio.currentTime, .05); }
   async function loadStats() { stats = await Sill.call('stats'); }
-  return { render, loadWeather, loadStats, loadTrack, loadFrame, toggleSound, setVolume, findPlaces };
+  return { render, loadWeather, loadStats, loadAgenda, loadTrack, loadFrame, toggleSound, setVolume, findPlaces };
 })();

@@ -3,7 +3,7 @@
 // trusted: this builds a fresh look from the values it recognises and ignores everything else.
 const LookFile = (() => {
   const KINDS = ['dunes', 'sea', 'silk', 'strata', 'clouds', 'rain', 'tide'];
-  const IDS = ['clock', 'calendar', 'weather', 'system', 'todo', 'notes', 'timer', 'music', 'photo', 'world', 'countdown', 'sound'];
+  const IDS = ['clock', 'calendar', 'weather', 'system', 'todo', 'notes', 'timer', 'music', 'photo', 'world', 'countdown', 'sound', 'events'];
   const pick = (value, allowed, fallback) => allowed.includes(value) ? value : fallback;
   const number = (value, low, high, fallback) => typeof value === 'number' && Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : fallback;
   const color = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : null;

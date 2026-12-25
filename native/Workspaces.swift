@@ -27,6 +27,10 @@ enum Workspaces {
         NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
     }
 
+    static func visible() -> [AXUIElement] {
+        apps.filter { !$0.isHidden }.flatMap { windows(of: $0) }.filter { !(value($0.element, kAXMinimizedAttribute) as? Bool ?? false) }.map { $0.element }
+    }
+
     // MARK: Open windows
 
     private static var shown: [Item] = []

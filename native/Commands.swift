@@ -13,11 +13,16 @@ enum Commands {
     private static let editable: Set<String> = [
         "look", "background", "style", "gadgets", "positions", "notes", "todos", "clock", "weather", "myLooks",
         "everySpace", "gadgetsHidden", "panelSide", "panelEdge", "panelKey", "pins", "folders",
-        "windowKeys", "windowModifier", "windowGap", "world", "countdown", "frame", "dayNight", "keys", "workspaces", "clipboard", "seen",
+        "windowKeys", "windowModifier", "windowGap", "world", "countdown", "frame", "dayNight", "keys", "workspaces", "clipboard", "seen", "focus", "fresh", "filesAsked",
     ]
 
     static func run(_ command: String, _ args: [String: Any], from host: WebHost) throws -> Any? {
         let app = App.shared
+        // The self-test draws everything but leaves the Mac as it is.
+        if SelfTest.folder != nil {
+            if command == "setBackground" { SelfTest.note(args["images"] as? [[String: Any]] ?? []); return nil }
+            if ["mac", "restore", "timer", "music", "open", "tile"].contains(command) { return nil }
+        }
         switch command {
         case "boot": return app.snapshot()
         case "patch":
@@ -48,6 +53,19 @@ enum Commands {
             guard Tiler.allowed else { Tiler.askPermission(); throw Problem(text: "Turn on Sill in Accessibility, then try again") }
             app.panel?.hide()
             Tiler.place(args["zone"] as? String ?? "")
+        case "focus": Focus.set(args["on"] as? Bool ?? false, minutes: (args["minutes"] as? NSNumber)?.doubleValue ?? 0)
+        case "hideOthers":
+            app.panel?.hide()
+            return Focus.hideOthers()
+        case "showAll": Focus.showAll()
+        case "running": return Focus.list()
+        case "appAct": try Focus.act(args["action"] as? String ?? "", (args["pid"] as? NSNumber)?.intValue ?? -1)
+        case "events": return Agenda.read()
+        case "askCalendar": Agenda.ask()
+        case "applyLook":
+            app.panel?.hide()
+            Studio.apply(look: args["id"] as? String ?? "")
+        case "studioDone": Studio.done()
         case "windows": return try Workspaces.list()
         case "jump":
             app.panel?.hide()
@@ -64,6 +82,11 @@ enum Commands {
         case "find":
             let words = args["words"] as? String ?? ""
             return Later { done in FileSearch.find(words) { done($0) } }
+        case "allowFiles":
+            // Looking into each folder is what makes macOS ask. Spotlight leaves them out until then.
+            for name in ["Desktop", "Documents", "Downloads"] {
+                _ = try? FileManager.default.contentsOfDirectory(atPath: NSHomeDirectory() + "/" + name)
+            }
         case "tidyPlan": return try Tidy.plan()
         case "tidy": return try Tidy.run(Set(args["kinds"] as? [String] ?? []))
         case "untidy": return Tidy.undo()

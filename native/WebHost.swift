@@ -25,6 +25,9 @@ final class WebHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let configuration = WKWebViewConfiguration()
         let script = WKUserScript(source: "window.SILL_ID = \(jsonString(id));", injectionTime: .atDocumentStart, forMainFrameOnly: true)
         configuration.userContentController.addUserScript(script)
+        if SelfTest.folder != nil {
+            configuration.userContentController.addUserScript(WKUserScript(source: SelfTest.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         view = ClickThroughWebView(frame: NSRect(x: 0, y: 0, width: 300, height: 200), configuration: configuration)
         holder = NSView(frame: view.frame)
         super.init()

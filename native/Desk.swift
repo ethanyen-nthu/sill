@@ -22,7 +22,7 @@ final class QuietPanel: NSPanel {
 /// The gadgets: small windows that sit on the desktop, under your other windows.
 @MainActor
 final class Desk {
-    static let ids = ["clock", "calendar", "weather", "system", "todo", "notes", "timer", "music", "photo", "world", "countdown", "sound"]
+    static let ids = ["clock", "calendar", "weather", "system", "todo", "notes", "timer", "music", "photo", "world", "countdown", "sound", "events"]
     private var hosts: [String: WebHost] = [:]
     private var grab: (mouse: NSPoint, origin: NSPoint)?
 

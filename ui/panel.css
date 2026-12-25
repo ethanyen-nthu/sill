@@ -16,7 +16,7 @@
 .p-folders span, .p-results span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel .p-drop { padding: 0 11px; opacity: 0; line-height: 0; } .p-folders li:hover .p-drop, .p-drop:focus-visible { opacity: .8; }
 .p-results { margin-top: 10px !important; } .p-results .p-icon { width: 32px; height: 32px; } .panel .p-pin { padding: 0 12px; font-size: 13px; color: var(--g-muted); } .p-results [aria-selected=true] { background: var(--g-field); }
-.p-zones { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; } .panel .p-zones button { display: grid; place-items: center; height: 38px; border-radius: 10px; }
+.p-zones { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px 0; } .panel .p-zones button { display: grid; place-items: center; height: 38px; border-radius: 10px; }
 .p-switches { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .panel .p-switch { display: flex; align-items: center; gap: 9px; padding: 11px 12px; background: var(--g-field); border-radius: 12px; font-size: 13px; }
 .panel .p-switch[aria-pressed=true] { background: var(--g-accent); color: var(--g-on-accent); }
 .panel .p-more { display: flex; align-items: center; gap: 9px; padding: 11px 8px 4px; }
@@ -30,3 +30,5 @@
 .panel h2:has(.p-link) { display: flex; justify-content: space-between; } .panel .p-link { font-size: 12px; } .p-link[hidden] { display: none; }
 .panel .p-action { display: block; width: 100%; margin-top: 12px; padding: 9px 0; text-align: center; border-radius: 10px; background: var(--g-accent); color: var(--g-on-accent); font-weight: 600; } section > .p-empty:first-child { margin-top: 16px; }
 .panel .p-clips { display: grid; gap: 6px; } .panel .p-clips button { width: 100%; padding: 8px 10px; border-radius: 10px; background: var(--g-field); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; white-space: pre-line; } .panel .p-clips button:hover { background: var(--g-line); }
+.panel .p-app .p-pin { padding: 0 8px; } .panel .p-app .p-pin:last-child { padding-right: 11px; } .p-app .p-pin:hover { color: var(--g-ink); }
+.panel .p-ask { display: flex; align-items: center; gap: 9px; width: 100%; margin-top: 8px; padding: 9px 11px; border-radius: 10px; font-size: 12px; color: var(--g-muted); background: var(--g-field); } .panel .p-ask:hover { color: var(--g-ink); }

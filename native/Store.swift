@@ -11,7 +11,7 @@ final class Store {
 
     private init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        folder = base.appendingPathComponent("Sill", isDirectory: true)
+        folder = SelfTest.folder?.appendingPathComponent("Data", isDirectory: true) ?? base.appendingPathComponent("Sill", isDirectory: true)
         file = folder.appendingPathComponent("state.json")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         if let data = try? Data(contentsOf: file) {

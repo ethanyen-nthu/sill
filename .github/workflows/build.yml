@@ -25,20 +25,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./build.sh universal
-      - name: Open it and take pictures
-        # Proves that the built app starts, applies a look and draws its gadgets on a real Mac.
+      - name: Self-test
+        # Draws every screen and tries every part that needs no permission, on a real Mac.
         run: |
           mkdir -p shots
-          open build/Sill.app
-          sleep 12; pgrep -x Sill
-          screencapture -x shots/1-window.png || true
-          pkill -x Sill; sleep 2
-          open build/Sill.app --args --look "Late Bus"
-          sleep 45; pgrep -x Sill
-          screencapture -x shots/2-applied.png || true
-          osascript -e 'tell application "System Events" to set visible of process "Sill" to false' || true
-          sleep 3; screencapture -x shots/3-desktop.png || true
-        timeout-minutes: 5
+          build/Sill.app/Contents/MacOS/Sill --selftest "$PWD/shots" || { cat shots/report.txt; exit 1; }
+          cat shots/report.txt
+          rm -rf shots/Data shots/Desk
+        timeout-minutes: 6
       - name: Package
         run: |
           ditto -c -k --keepParent build/Sill.app Sill.zip

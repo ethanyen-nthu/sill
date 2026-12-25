@@ -4,7 +4,8 @@ import AppKit
 /// Sorts loose files on the desktop into folders, and can put every one of them back.
 @MainActor
 enum Tidy {
-    private static var desktop: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true) }
+    /// Changed only by the self-test, which works on a folder of its own.
+    static var desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
 
     private static let kinds: [(String, Set<String>)] = [
         ("Images", ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff", "tif", "bmp", "svg", "raw", "dng", "psd"]),
@@ -126,10 +127,26 @@ enum CleanDesktop {
     }
 }
 
-@MainActor
 enum FileSearch {
+    /// Spotlight answers in no useful order and includes the insides of programming tools. Your own files come first:
+    /// names that start with the words, in the usual folders, not buried deep.
+    static func best(_ paths: [String], for words: String, home: String, count: Int) -> [String] {
+        let inside = ["/Library/", "/node_modules/", "/site-packages/", "/__pycache__/", "/lib/python", "/.", ".app/", "/DerivedData/", "/venv/", "/miniconda", "/anaconda", "/miniforge"]
+        let usual = ["/Desktop/", "/Documents/", "/Downloads/"].map { home + $0 }
+        let query = words.lowercased()
+        let scored = paths.compactMap { path -> (Int, String)? in
+            guard path.hasPrefix(home + "/"), !path.hasSuffix(".app") else { return nil }
+            let rest = String(path.dropFirst(home.count))
+            guard !inside.contains(where: { rest.contains($0) }) else { return nil }
+            let name = (path as NSString).lastPathComponent.lowercased()
+            let match = name.hasPrefix(query) ? 0 : name.split(whereSeparator: { " -_.()".contains($0) }).contains { $0.hasPrefix(query) } ? 10 : 25
+            return (match + (usual.contains { path.hasPrefix($0) } ? 0 : 6) + rest.filter { $0 == "/" }.count, path)
+        }
+        return scored.sorted { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }.prefix(count).map { $0.1 }
+    }
+
     /// Asks Spotlight for files by name in your home folder.
-    static func find(_ words: String, then done: @escaping @MainActor ([[String: String]]) -> Void) {
+    @MainActor static func find(_ words: String, then done: @escaping @MainActor ([[String: String]]) -> Void) {
         let home = NSHomeDirectory()
         DispatchQueue.global(qos: .userInitiated).async {
             let process = Process()
@@ -140,12 +157,10 @@ enum FileSearch {
             process.standardError = FileHandle.nullDevice
             var text = ""
             if (try? process.run()) != nil { text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "" }
-            var out: [[String: String]] = []
-            for line in text.split(separator: "\n") where out.count < 6 {
-                let path = String(line)
-                guard !path.hasPrefix(home + "/Library/"), !path.contains("/node_modules/"), !path.contains("/."), !path.hasSuffix(".app") else { continue }
+            let paths = text.split(separator: "\n").prefix(4000).map(String.init)
+            let out = best(paths, for: words, home: home, count: 6).map { path -> [String: String] in
                 let folder = (path as NSString).deletingLastPathComponent
-                out.append(["path": path, "name": (path as NSString).lastPathComponent, "folder": folder == home ? "Home" : (folder as NSString).lastPathComponent])
+                return ["path": path, "name": (path as NSString).lastPathComponent, "folder": folder == home ? "Home" : (folder as NSString).lastPathComponent]
             }
             let found = out
             DispatchQueue.main.async { done(found) }

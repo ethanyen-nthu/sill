@@ -35,9 +35,56 @@ enum Tiler {
         _ = AXIsProcessTrustedWithOptions(options)
     }
 
+    /// Pressing the same half again steps through a third and two thirds.
+    static func part(for zone: String, step: Int) -> (CGFloat, CGFloat, CGFloat, CGFloat)? {
+        guard let part = zones[zone] else { return nil }
+        let share = [CGFloat(0.5), CGFloat(1) / 3, CGFloat(2) / 3][step % 3]
+        switch zone {
+        case "left": return (0, 0, share, 1)
+        case "right": return (1 - share, 0, share, 1)
+        case "top": return (0, 0, 1, share)
+        case "bottom": return (0, 1 - share, 1, share)
+        default: return part
+        }
+    }
+
+    /// Where a part of the screen lands, measured from the top left of the first display as Accessibility does.
+    static func target(_ part: (CGFloat, CGFloat, CGFloat, CGFloat), area: CGRect, top: CGFloat, gap: CGFloat) -> CGRect {
+        // Half a gap on every side of the zone plus half around the screen gives even gaps everywhere.
+        let inner = area.insetBy(dx: gap / 2, dy: gap / 2)
+        return CGRect(x: inner.minX + part.0 * inner.width + gap / 2, y: (top - inner.maxY) + part.1 * inner.height + gap / 2,
+                      width: part.2 * inner.width - gap, height: part.3 * inner.height - gap)
+    }
+
+    /// Even cells for a number of windows. A short last row is stretched to fill the width.
+    static func grid(_ count: Int) -> [(CGFloat, CGFloat, CGFloat, CGFloat)] {
+        guard count > 0 else { return [] }
+        let columns = Int(Double(count).squareRoot().rounded(.up)), rows = Int((Double(count) / Double(columns)).rounded(.up))
+        return (0..<count).map { index in
+            let row = index / columns, inRow = row == rows - 1 ? count - columns * (rows - 1) : columns
+            return (CGFloat(index % columns) / CGFloat(inRow), CGFloat(row) / CGFloat(rows), 1 / CGFloat(inRow), 1 / CGFloat(rows))
+        }
+    }
+
+    private struct Placed { let window: AXUIElement; let before: CGRect; var after: CGRect; var zone: String; var step: Int }
+    private static var history: [Placed] = []
+
+    static func near(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 12 && abs(a.minY - b.minY) < 12 && abs(a.width - b.width) < 40 && abs(a.height - b.height) < 40
+    }
+
+    static var gap: CGFloat { CGFloat((Store.shared.state["windowGap"] as? NSNumber)?.doubleValue ?? 0) }
+
     static func place(_ zone: String) {
         guard allowed else { askPermission(); return }
+        if zone == "arrange" { arrangeAll(); return }
         guard let window = focusedWindow(), let frame = frame(of: window) else { NSSound.beep(); return }
+        let known = history.firstIndex { CFEqual($0.window, window) }
+        if zone == "putBack" {
+            guard let known else { NSSound.beep(); return }
+            move(window, to: history.remove(at: known).before)
+            return
+        }
         let screens = NSScreen.screens
         guard let primary = screens.first else { return }
         let top = primary.frame.maxY
@@ -45,6 +92,7 @@ enum Tiler {
         let middle = NSPoint(x: frame.midX, y: top - frame.midY)
         let index = screens.firstIndex { $0.frame.contains(middle) } ?? 0
         var screen = screens[index]
+        var step = 0
         var part: (CGFloat, CGFloat, CGFloat, CGFloat)
 
         if zone == "nextDisplay" {
@@ -56,18 +104,33 @@ enum Tiler {
             part.0 = min(max(part.0, 0), 1 - part.2)
             part.1 = min(max(part.1, 0), 1 - part.3)
         } else {
-            guard let found = zones[zone] else { return }
+            if let known, history[known].zone == zone, near(history[known].after, frame) { step = history[known].step + 1 }
+            guard let found = Self.part(for: zone, step: step) else { return }
             part = found
         }
+        move(window, to: target(part, area: screen.visibleFrame, top: top, gap: gap))
+        // What the app really did can differ a little from what was asked, such as a terminal that sizes by whole lines.
+        let after = self.frame(of: window) ?? frame
+        let before = known.map { near(history[$0].after, frame) ? history[$0].before : frame } ?? frame
+        if let known { history.remove(at: known) }
+        history.append(Placed(window: window, before: before, after: after, zone: zone, step: step))
+        if history.count > 60 { history.removeFirst() }
+    }
 
-        let area = screen.visibleFrame
-        let gap = CGFloat((Store.shared.state["windowGap"] as? NSNumber)?.doubleValue ?? 0)
-        // Half a gap on every side of the zone plus half around the screen gives even gaps everywhere.
-        let inner = area.insetBy(dx: gap / 2, dy: gap / 2)
-        let target = CGRect(x: inner.minX + part.0 * inner.width + gap / 2,
-                            y: (top - inner.maxY) + part.1 * inner.height + gap / 2,
-                            width: part.2 * inner.width - gap, height: part.3 * inner.height - gap)
-        move(window, to: target)
+    /// Lays out every window on the main display side by side.
+    private static func arrangeAll() {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first, let top = NSScreen.screens.first?.frame.maxY else { return }
+        let windows = Workspaces.visible().filter { window in
+            guard let frame = frame(of: window) else { return false }
+            return screen.frame.contains(NSPoint(x: frame.midX, y: top - frame.midY))
+        }
+        guard !windows.isEmpty else { NSSound.beep(); return }
+        for (window, part) in zip(windows, grid(windows.count)) {
+            let before = frame(of: window) ?? .zero
+            move(window, to: target(part, area: screen.visibleFrame, top: top, gap: gap))
+            history.removeAll { CFEqual($0.window, window) }
+            history.append(Placed(window: window, before: before, after: frame(of: window) ?? .zero, zone: "arrange", step: 0))
+        }
     }
 
     private static func focusedWindow() -> AXUIElement? {
@@ -118,7 +181,7 @@ enum Hotkeys {
         ("left", kVK_LeftArrow), ("right", kVK_RightArrow), ("top", kVK_UpArrow), ("bottom", kVK_DownArrow),
         ("topLeft", kVK_ANSI_U), ("topRight", kVK_ANSI_I), ("bottomLeft", kVK_ANSI_J), ("bottomRight", kVK_ANSI_K),
         ("leftThird", kVK_ANSI_D), ("middleThird", kVK_ANSI_F), ("rightThird", kVK_ANSI_G),
-        ("fill", kVK_Return), ("center", kVK_ANSI_C), ("nextDisplay", kVK_ANSI_N),
+        ("fill", kVK_Return), ("center", kVK_ANSI_C), ("nextDisplay", kVK_ANSI_N), ("putBack", kVK_ANSI_Z), ("arrange", kVK_ANSI_A),
     ]
 
     /// Shortcuts people chose themselves win. An empty choice turns one off.
@@ -138,6 +201,8 @@ enum Hotkeys {
         }
         if state["panelKey"] as? Bool ?? true { bind("panel", kVK_Space, optionKey) { App.shared.panel?.toggle() } }
         bind("clean", nil, 0) { CleanDesktop.toggle() }
+        bind("focus", nil, 0) { Focus.set(!Focus.on) }
+        bind("hideOthers", nil, 0) { Focus.hideOthers() }
         if state["windowKeys"] as? Bool ?? true {
             var modifiers = controlKey | optionKey
             if state["windowModifier"] as? String == "ctrl-opt-cmd" { modifiers |= cmdKey }
@@ -161,6 +226,7 @@ enum Hotkeys {
         actions[id] = action
     }
 
+    static var count: Int { registered.count }
     static func fire(_ id: UInt32) { actions[id]?() }
 
     private static func install() {

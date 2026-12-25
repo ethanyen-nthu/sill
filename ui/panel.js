@@ -2,17 +2,42 @@
 // The panel at the edge of the screen: search, apps, open windows, the clipboard and switches.
 const Panel = (() => {
   const icons = new Map();
-  let apps = [], windows = [], clips = [], files = [], query = '', picked = 0, error = '', tab = 'home', asking;
-  const PANEL_ZONES = ['left', 'right', 'leftThird', 'middleThird', 'rightThird', 'fill', 'topLeft', 'topRight', 'bottomLeft', 'bottomRight', 'center', 'nextDisplay'];
+  let apps = [], running = [], windows = [], clips = [], files = [], query = '', picked = 0, error = '', tab = 'home', asking;
+  const PANEL_ZONES = ['left', 'right', 'leftThird', 'middleThird', 'rightThird', 'fill', 'arrange', 'topLeft', 'topRight', 'bottomLeft', 'bottomRight', 'center', 'nextDisplay', 'putBack'];
 
   const rank = (name, q) => { const n = name.toLowerCase(); return n.startsWith(q) ? 0 : n.split(/[\s-]+/).some(w => w.startsWith(q)) ? 1 : n.includes(q) ? 2 : 9; };
   const best = (list, q, name, most) => list.map(x => [Math.min(...name(x).map(n => rank(n, q))), x]).filter(r => r[0] < 9).sort((x, y) => x[0] - y[0]).slice(0, most).map(r => r[1]);
+  // Things Sill can do, found by typing. Each one says what it will do now.
+  function commands() {
+    const m = Sill.mac, s = Sill.state, mac = (id, on, off) => ({ text: m[id] ? off : on, words: [on, off], run: () => ({ cmd: 'mac', args: { changes: { [id]: !m[id] } } }) });
+    return [
+      { text: m.focus ? 'End Focus' : 'Start Focus', words: ['focus', 'dim'], glyph: 'focus', run: () => ({ cmd: 'focus', args: { on: !m.focus } }) },
+      { text: 'Hide Other Apps', words: ['hide other apps', 'background apps'], glyph: 'clean', run: () => ({ cmd: 'hideOthers' }) },
+      { text: 'Show Hidden Apps', words: ['show hidden apps'], glyph: 'eye', run: () => ({ cmd: 'showAll' }) },
+      { text: m.clean ? 'Show Desktop Files' : 'Clean Desktop', words: ['clean desktop', 'show desktop files'], glyph: 'clean', run: () => ({ cmd: 'clean' }) },
+      { ...mac('dark', 'Turn On Dark Mode', 'Turn On Light Mode'), words: ['dark mode', 'light mode'], glyph: 'dark' },
+      { ...mac('dockHide', 'Hide the Dock', 'Show the Dock'), words: ['hide the dock', 'show the dock'], glyph: 'dock' },
+      { text: m.awake ? 'Let the Mac Sleep' : 'Keep Awake', words: ['keep awake', 'let the mac sleep'], glyph: 'awake', run: () => ({ cmd: 'awake', args: { on: !m.awake } }) },
+      { text: s.gadgetsHidden ? 'Show Gadgets' : 'Hide Gadgets', words: ['show gadgets', 'hide gadgets'], glyph: 'gadgets', run: () => ({ patch: { gadgetsHidden: !s.gadgetsHidden } }) },
+      ...Object.entries(Studio.looks()).map(([id, l]) => ({ text: `Apply ${l.name}`, words: [l.name, 'look'], note: 'Look', glyph: 'looks', run: () => ({ cmd: 'applyLook', args: { id } }) })),
+      ...Object.entries(ZONES).map(([id, z]) => ({ text: z[0], words: [z[0]], note: 'Move window', glyph: 'windows', run: () => ({ cmd: 'tile', args: { zone: id } }) })),
+    ];
+  }
+  // Short sentences: "timer 10", "todo buy milk", "note call back on Monday".
+  function sentence(text) {
+    const timer = text.match(/^(?:timer|focus)\s+(\d{1,3})(?:\s*m(?:in(?:utes?)?)?)?$/i), item = text.match(/^(todo|to-do|note)\s+(.+)$/i);
+    if (timer && +timer[1] > 0) { const n = +timer[1], focus = /^focus/i.test(text); return { kind: 'do', text: `${focus ? 'Focus' : 'Timer'} for ${n} ${n === 1 ? 'Minute' : 'Minutes'}`, glyph: focus ? 'focus' : 'timer', run: () => focus ? { cmd: 'focus', args: { on: true, minutes: n } } : { cmd: 'timer', args: { minutes: n } } }; }
+    if (item) return { kind: 'do', text: item[2], note: /^note/i.test(item[1]) ? 'Add to Notes' : 'Add to To-do', glyph: /^note/i.test(item[1]) ? 'notes' : 'todo', run: () => ({ patch: /^note/i.test(item[1]) ? { notes: [Sill.state.notes.trimEnd(), item[2]].filter(Boolean).join('\n') } : { todos: [...Sill.state.todos, { text: item[2].slice(0, 140), done: false }] } }) };
+    return null;
+  }
   // Everything a search can find, in one list, so the arrow keys and Return work the same for all of it.
   function matches() {
     const q = query.trim().toLowerCase(); if (!q) return [];
-    const sum = calculate(q);
+    const sum = calculate(q), said = sentence(query.trim());
     return [...(sum === null ? [] : [{ kind: 'sum', text: sum, note: 'Copy' }]),
       ...best(apps, q, a => [a.name], 5).map(a => ({ kind: 'app', text: a.name, path: a.path })),
+      ...(said ? [said] : []),
+      ...best(commands(), q, c => c.words, 4).map(c => ({ kind: 'do', ...c })),
       ...best(windows, q, w => [w.title, w.app], 4).filter(w => w.title !== w.app).map(w => ({ kind: 'window', text: w.title, note: w.app, path: w.path, id: w.id })),
       ...best(Sill.state.workspaces, q, w => [w.name], 3).map(w => ({ kind: 'workspace', text: w.name, note: 'Workspace', id: w.id })),
       ...files.map(f => ({ kind: 'file', text: f.name, note: f.folder, path: f.path }))];
@@ -26,13 +51,14 @@ const Panel = (() => {
       const s = Sill.state, m = Sill.mac, sw = (id, name, on, g) => `<button class="p-switch" data-switch="${id}" aria-pressed="${on}">${icon(g, 18)}<span>${name}</span></button>`;
       return `<section><h2>Apps</h2>${s.pins.length ? `<div class="p-apps">${s.pins.map(p => `<button data-open="${esc(p.path)}" title="${esc(p.name)}">${picture(p.path)}<span>${esc(p.name)}</span></button>`).join('')}</div>` : '<p class="p-empty">Search for an app and pin it here.</p>'}</section>
       <section><h2>Move Window</h2><div class="p-zones">${PANEL_ZONES.map(z => `<button data-zone="${z}" title="${ZONES[z][0]}" aria-label="${ZONES[z][0]}">${zoneIcon(z)}</button>`).join('')}</div></section>
-      <section><h2>Controls</h2><div class="p-switches">${sw('dark', 'Dark Mode', !!m.dark, 'dark')}${sw('awake', 'Keep Awake', !!m.awake, 'awake')}${sw('clean', 'Clean Desktop', !!m.clean, 'clean')}${sw('gadgets', 'Gadgets', !s.gadgetsHidden, 'gadgets')}</div></section>
+      <section><h2>Controls</h2><div class="p-switches">${sw('dark', 'Dark Mode', !!m.dark, 'dark')}${sw('awake', 'Keep Awake', !!m.awake, 'awake')}${sw('clean', 'Clean Desktop', !!m.clean, 'clean')}${sw('focus', 'Focus', !!m.focus, 'focus')}${sw('hideOthers', 'Hide Others', false, 'layers')}${sw('gadgets', 'Gadgets', !s.gadgetsHidden, 'gadgets')}</div></section>
       <section><h2>Folders</h2><ul class="p-folders">${s.folders.map((f, i) => `<li><button data-open="${esc(f.path)}">${icon('folder')}<span>${esc(f.name)}</span></button><button class="p-drop" data-drop="${i}" aria-label="Remove ${esc(f.name)}">${icon('x', 14)}</button></li>`).join('')}<li><button data-folder>${icon('plus')}<span>Add Folder</span></button></li></ul></section>`;
     },
     windows() {
       const s = Sill.state;
-      if (!Sill.mac.windowsAllowed) return `<section><p class="p-empty">To list and move windows, turn on Sill in Accessibility.</p><button class="p-action" data-allow>Allow…</button></section>`;
-      return `<section><h2>Open Windows</h2>${windows.length ? `<ul class="p-results">${windows.map(w => `<li><button data-jump="${w.id}">${picture(w.path)}<span><b>${esc(w.title)}</b><small>${esc(w.app)}${w.small ? ', in the Dock' : ''}</small></span></button></li>`).join('')}</ul>` : '<p class="p-empty">No windows are open on this desktop.</p>'}</section>
+      const behind = running.filter(a => !a.front), list = behind.length ? `<section><h2>In the Background<button class="p-link" data-hide-all>Hide All</button></h2><ul class="p-results">${behind.map(a => `<li class="p-app"><button data-app="show" data-pid="${a.pid}">${picture(a.path)}<span><b>${esc(a.name)}</b><small>${a.hidden ? 'Hidden' : a.idle >= 1 ? `Not used for ${a.idle >= 60 ? `${Math.floor(a.idle / 60)} h` : `${a.idle} min`}` : 'Open'}</small></span></button>${a.hidden ? '' : `<button class="p-pin" data-app="hide" data-pid="${a.pid}">Hide</button>`}${a.bundle === 'com.apple.finder' ? '' : `<button class="p-pin" data-app="quit" data-pid="${a.pid}" aria-label="Quit ${esc(a.name)}">Quit</button>`}</li>`).join('')}</ul></section>` : '';
+      if (!Sill.mac.windowsAllowed) return `${list}<section><h2>Open Windows</h2><p class="p-empty">To list and move windows, turn on Sill in Accessibility.</p><button class="p-action" data-allow>Allow…</button></section>`;
+      return `${list}<section><h2>Open Windows</h2>${windows.length ? `<ul class="p-results">${windows.map(w => `<li><button data-jump="${w.id}">${picture(w.path)}<span><b>${esc(w.title)}</b><small>${esc(w.app)}${w.small ? ', in the Dock' : ''}</small></span></button></li>`).join('')}</ul>` : '<p class="p-empty">No windows are open on this desktop.</p>'}</section>
       <section><h2>Workspaces</h2>${s.workspaces.length ? `<ul class="p-folders">${s.workspaces.map(w => `<li><button data-workspace="${esc(w.id)}">${icon('workspace')}<span>${esc(w.name)}</span></button></li>`).join('')}</ul>` : '<p class="p-empty">Save an arrangement of windows under Windows in Sill, then bring it back here.</p>'}</section>`;
     },
     clips() {
@@ -43,11 +69,11 @@ const Panel = (() => {
   function body() {
     if (query.trim()) {
       const found = matches();
-      return `<ul class="p-results" role="listbox" id="p-results">${found.map((r, i) => `<li role="option" id="p-r${i}" aria-selected="${i === picked}"><button data-result="${i}">${r.path ? picture(r.path) : glyph(r.kind === 'sum' ? 'sum' : 'workspace')}<span><b>${esc(r.text)}</b>${r.note && r.kind !== 'sum' ? `<small>${esc(r.note)}</small>` : ''}</span></button>${r.kind === 'app' ? `<button class="p-pin" data-pin="${esc(r.path)}" aria-pressed="${pinned(r.path)}">${pinned(r.path) ? 'Unpin' : 'Pin'}</button>` : r.kind === 'sum' ? '<span class="p-pin">Copy</span>' : ''}</li>`).join('')}</ul>${found.length ? '' : `<p class="p-empty">Nothing found for “${esc(query.trim())}”.</p>`}`;
+      return `<ul class="p-results" role="listbox" id="p-results">${found.map((r, i) => `<li role="option" id="p-r${i}" aria-selected="${i === picked}"><button data-result="${i}">${r.path ? picture(r.path) : glyph(r.glyph || (r.kind === 'sum' ? 'sum' : 'workspace'))}<span><b>${esc(r.text)}</b>${r.note && r.kind !== 'sum' ? `<small>${esc(r.note)}</small>` : ''}</span></button>${r.kind === 'app' ? `<button class="p-pin" data-pin="${esc(r.path)}" aria-pressed="${pinned(r.path)}">${pinned(r.path) ? 'Unpin' : 'Pin'}</button>` : r.kind === 'sum' ? '<span class="p-pin">Copy</span>' : ''}</li>`).join('')}</ul>${!Sill.state.filesAsked && query.trim().length > 2 && calculate(query) === null ? `<button class="p-ask" data-files>${icon('folder', 16)}<span>Include Desktop, Documents and Downloads</span></button>` : ''}${found.length ? '' : `<p class="p-empty">Nothing found for “${esc(query.trim())}”.</p>`}`;
     }
     return tabs[tab]();
   }
-  const bar = () => Object.entries({ home: 'Home', windows: 'Windows', clips: 'Clipboard' }).map(([id, name]) => `<button role="tab" data-tab="${id}" aria-selected="${id === tab}">${name}</button>`).join('');
+  const bar = () => Object.entries({ home: 'Home', windows: 'Open', clips: 'Clipboard' }).map(([id, name]) => `<button role="tab" data-tab="${id}" aria-selected="${id === tab}">${name}</button>`).join('');
   function render(root) {
     applyTheme(root, { ...Sill.state.style, card: 'glass' }, Sill.state.background);
     root.innerHTML = `<div class="p-search">${icon('search')}<input id="p-query" placeholder="Search or calculate" aria-label="Search apps, windows and files, or calculate" role="combobox" aria-expanded="${!!query}" aria-controls="p-results" spellcheck="false" autocomplete="off"></div><div class="p-tabs" role="tablist">${bar()}</div><div class="p-body">${body()}</div><p class="p-error" role="status"></p><button class="p-more" data-settings>${icon('sliders', 16)}Customize…</button>`;
@@ -74,13 +100,15 @@ const Panel = (() => {
     const setSide = () => { document.body.dataset.side = Sill.state.panelSide; Sill.call('panelTone', { dark: Sill.state.style.tone !== 'light' }); };
     const ask = (cmd, args) => { error = ''; return Sill.call(cmd, args).catch(e => { error = e.message; redraw(root); }); };
     const refresh = async () => {
+      running = await Sill.call('running').catch(() => []);
       if (Sill.mac.windowsAllowed) windows = await Sill.call('windows').catch(() => []);
       if (Sill.state.clipboard) clips = await Sill.call('clips');
       redraw(root);
     };
     function choose(r) {
       if (!r) return;
-      if (r.kind === 'sum') ask('copy', { text: r.text });
+      if (r.kind === 'do') { const w = r.run(); if (w.patch) { Sill.patch(w.patch); Sill.call('hidePanel'); } else { ask(w.cmd, w.args); if (!['tile'].includes(w.cmd)) Sill.call('hidePanel'); } }
+      else if (r.kind === 'sum') ask('copy', { text: r.text });
       else if (r.kind === 'window') ask('jump', { id: r.id });
       else if (r.kind === 'workspace') bring(r.id);
       else ask('open', { path: r.path });
@@ -105,6 +133,9 @@ const Panel = (() => {
       const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
       if (d.result) choose(matches()[d.result]);
       else if (d.tab) { tab = d.tab; error = ''; redraw(root); $('.p-body', root).scrollTop = 0; refresh(); $(`[data-tab=${tab}]`, root)?.focus({ preventScroll: true }); }
+      else if (d.app) { await ask('appAct', { action: d.app, pid: +d.pid }); if (d.app === 'show') Sill.call('hidePanel'); else setTimeout(refresh, d.app === 'quit' ? 900 : 250); }
+      else if ('files' in d) { await Sill.patch({ filesAsked: true }); await ask('allowFiles'); const words = query.trim(); files = await Sill.call('find', { words }).catch(() => []); redraw(root); }
+      else if ('hideAll' in d) { await ask('hideOthers'); }
       else if (d.open) ask('open', { path: d.open });
       else if (d.jump) ask('jump', { id: +d.jump });
       else if (d.workspace) bring(d.workspace);
@@ -119,6 +150,8 @@ const Panel = (() => {
       else if ('settings' in d) ask('settings');
       else if (d.switch === 'gadgets') Sill.patch({ gadgetsHidden: !Sill.state.gadgetsHidden });
       else if (d.switch === 'clean') ask('clean');
+      else if (d.switch === 'focus') ask('focus', { on: !Sill.mac.focus });
+      else if (d.switch === 'hideOthers') ask('hideOthers');
       else if (d.switch === 'awake') ask('awake', { on: !Sill.mac.awake });
       else if (d.switch) ask('mac', { changes: { [d.switch]: !Sill.mac[d.switch] } });
     });

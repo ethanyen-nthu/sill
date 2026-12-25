@@ -3,9 +3,9 @@
 (async () => {
   await Sill.start();
   const S = Sill.state;
-  const SECTIONS = { looks: 'Looks', background: 'Background', gadgets: 'Gadgets', folders: 'Folder Colors', daynight: 'Day & Night', panel: 'Side Panel', windows: 'Windows', desktop: 'Desktop', dock: 'Dock & Finder', restore: 'Restore Mac' };
+  const SECTIONS = { looks: 'Looks', background: 'Background', gadgets: 'Gadgets', folders: 'Folder Colors', daynight: 'Day & Night', panel: 'Side Panel', focus: 'Focus', windows: 'Windows', desktop: 'Desktop', dock: 'Dock & Finder', restore: 'Restore Mac' };
   let section = 'looks', lookId = S.look || 'sea', chosen = 'clock', zone = 'left', places = null, busy = false;
-  let recording = null, arrangement = null, plan = null, skipped = new Set();
+  let running = [], minutes = 25, recording = null, arrangement = null, plan = null, skipped = new Set();
   const include = { background: true, layout: true, mac: true };
   let draft = copy(S.background || LOOKS.sea.background);
   if (await Backgrounds.setPhoto(await Sill.call('photo'))) { /* An earlier picture is ready to use again. */ }
@@ -15,12 +15,9 @@
   let mine = null;
   if (!S.background && await Backgrounds.setPhoto(await Sill.call('currentPicture').catch(() => null), true)) mine = { kind: 'desktop', colors: Backgrounds.photoColors(true), seed: 1, dim: 0, blur: 0, grain: 0 };
 
-  // Looks that came with the app as files, checked the same way as any shared look.
-  const extra = Object.fromEntries(Sill.shared.flatMap(text => { try { const l = LookFile.clean(JSON.parse(text)); return [[`file-${l.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, l]]; } catch { return []; } }));
   if (S.gadgets.photo.on) await Gadgets.loadFrame().catch(() => {});
-  const allLooks = () => ({ ...LOOKS, ...extra, ...Object.fromEntries(S.myLooks.map(l => [l.id, l])) });
+  const allLooks = Studio.looks, parts = Studio.parts;
   const currentLook = () => allLooks()[lookId] || LOOKS.sea;
-  const parts = l => { const p = l.layout || layoutOf(l); return { gadgets: { ...copy(DEFAULTS.gadgets), ...p.gadgets }, positions: { ...copy(DEFAULTS.positions), ...p.positions } }; };
 
   // ---- Small building blocks ----
   const row = (label, control, note = '') => `<label class="row"><span>${label}${note ? `<small>${note}</small>` : ''}</span>${control}</label>`;
@@ -89,9 +86,18 @@
     const outline = arrangement && S.workspaces.find(w => w.id === arrangement);
     if (section === 'windows' && outline) html += outline.windows.map(w => `<div class="mini-window" style="left:${free.left + w.x * room.w}px;top:${free.top + w.y * room.h}px;width:${w.w * room.w}px;height:${w.h * room.h}px"><b><i></i><i></i><i></i></b><em>${esc(w.app)}</em></div>`).join('');
     else if (section === 'windows') {
-      const gap = S.windowGap, z = ZONES[zone], next = zone === 'nextDisplay', x = z[1], y = z[2], ww = next ? .6 : z[3], hh = next ? .7 : z[4];
+      const cells = zone === 'arrange' ? [[0, 0], [.5, 0], [0, .5], [.5, .5]] : [null];
+      for (const cell of cells) {
+      let gap = S.windowGap, z = ZONES[zone], x = z[1], y = z[2], loose = zone === 'nextDisplay' || zone === 'putBack', ww = loose ? .6 : z[3], hh = loose ? .7 : z[4];
+      if (loose) { x = .2; y = .15; }
+      if (cell) { [x, y] = cell; ww = hh = .5; }
       const iw = room.w - gap, ih = room.h - gap;
       html += `<div class="mini-window" style="left:${free.left + gap + x * iw}px;top:${free.top + gap + y * ih}px;width:${ww * iw - gap}px;height:${hh * ih - gap}px"><b><i></i><i></i><i></i></b></div>`;
+      }
+    }
+    if (section === 'focus') {
+      const f = S.focus, win = (x, y, w, h, extra) => `<div class="mini-window" style="left:${free.left + x * room.w}px;top:${free.top + y * room.h}px;width:${w * room.w}px;height:${h * room.h}px;${extra}"><b><i></i><i></i><i></i></b></div>`;
+      html += `${win(.04, .06, .46, .6, `transition:opacity .25s;opacity:${f.hide ? 0 : 1}`)}${win(.5, .3, .46, .62, `transition:opacity .25s;opacity:${f.hide ? 0 : 1}`)}<div class="mini-shade" style="opacity:${f.dim ? f.level : 0}"></div>${win(.21, .12, .58, .74, '')}`;
     }
     if (section === 'panel') html += `<div class="mini-panel on-${S.panelSide}" style="top:${free.top + 12}px;bottom:${free.bottom + 12}px;${S.panelSide}:${free[S.panelSide] + 12}px"><aside class="panel" inert></aside></div>`;
     if (extra._html !== html) { extra._html = html; extra.innerHTML = html; dockIcons(extra); }
@@ -102,7 +108,7 @@
 
   const dockPictures = new Map();
   async function dockIcons(root) {
-    for (const spot of $$('.mini-dock i', root)) {
+    for (const spot of $$('.mini-dock i, .app-icon', root)) {
       const path = spot.dataset.icon;
       if (!dockPictures.has(path)) dockPictures.set(path, await Sill.call('icon', { path }).catch(() => null));
       if (dockPictures.get(path)) spot.style.backgroundImage = `url(${dockPictures.get(path)})`;
@@ -166,9 +172,10 @@
     if (section === 'gadgets') html = Object.entries(GADGETS).map(([id, g]) => `<div class="pick${id === chosen ? ' chosen' : ''}"><button data-gadget="${id}" aria-pressed="${id === chosen}">${icon(id, 22)}<span>${g.name}</span></button><input type="checkbox" class="switch" data-set="on:${id}" aria-label="Show ${g.name}"${S.gadgets[id].on ? ' checked' : ''}></div>`).join('');
     if (section === 'folders') html = FOLDERS.map(c => { const key = `folder${c}${!!folderBase}`; if (!thumbs.has(key)) { const t = document.createElement('canvas'); t.width = t.height = 128; tint(t, c, ''); thumbs.set(key, t.toDataURL()); } return `<button class="tinted" data-folder-color="${c}" aria-label="Folder color ${c}" aria-pressed="${c === folder.color}"><img src="${thumbs.get(key)}" alt=""></button>`; }).join('');
     if (section === 'windows') { html = Object.entries(ZONES).map(([id, z]) => `<div class="zone${id === zone ? ' on' : ''}" data-over="${id}"><button data-zone="${id}">${zoneIcon(id)}<span>${z[0]}</span></button>${keyButton(id)}</div>`).join(''); }
+    if (section === 'focus') html = running.map(a => `<div class="app"><span class="app-icon" data-icon="${esc(a.path)}"></span><span><b>${esc(a.name)}</b><small>${a.front ? 'In front' : a.hidden ? 'Hidden' : a.idle >= 1 ? `Not used for ${a.idle} min` : 'Open'}</small></span>${S.focus.keep.includes(a.bundle) ? `<button class="plain" data-unkeep="${esc(a.bundle)}">Always Shown</button>` : `<button class="plain" data-keep="${esc(a.bundle)}">Never Hide</button>${a.front ? '' : `<button class="plain" data-act="${a.hidden ? 'show' : 'hide'}" data-pid="${a.pid}">${a.hidden ? 'Show' : 'Hide'}</button>`}`}</div>`).join('');
     if (section === 'desktop' && plan) html = Object.entries(plan.counts).sort((x, y) => y[1] - x[1]).map(([name, n]) => `<div class="pick"><span class="count">${n}</span><span>${name}</span><input type="checkbox" class="switch" data-set="kind:${name}" aria-label="Sort ${name}"${skipped.has(name) ? '' : ' checked'}></div>`).join('');
     box.className = `strip strip-${section}`; box.hidden = !html;
-    if (box._html !== html) { const x = box.scrollLeft; box._html = html; box.innerHTML = html; box.scrollLeft = x; }
+    if (box._html !== html) { const x = box.scrollLeft; box._html = html; box.innerHTML = html; box.scrollLeft = x; if (section === 'focus') dockIcons(box); }
   }
 
   // ---- The controls on the right ----
@@ -204,7 +211,7 @@
         <div class="palettes" role="group" aria-label="Color sets">${kind.palettes.map((p, i) => `<button data-palette="${i}" aria-label="Color set ${i + 1}" aria-pressed="${p.join() === draft.colors.join()}">${p.map(c => `<i style="background:${c}"></i>`).join('')}</button>`).join('')}</div>
         ${group(`<div class="row mixer stacked" role="group" aria-label="Colors"><span class="legend">Colors</span><div>${draft.colors.map((c, i) => `<input type="color" data-color="${i}" value="${c}" aria-label="Color ${i + 1}">`).join('')}</div></div>`, `<div class="row"><span>Composition</span><button class="plain" data-shuffle>${icon('shuffle', 15)}New Variation</button></div>`)}`}
         ${group(slider('bg.dim', 'Darken', draft.dim, 0, 1, .02, percent), slider('bg.blur', 'Blur', draft.blur, 0, 1, .02, percent), slider('bg.grain', 'Grain', draft.grain, 0, 1, .02, percent))}
-        ${group(toggle('bg.bar', 'Black Menu Bar', !!draft.bar, 'Hides the notch'), toggle('everySpace', 'Show on All Spaces', S.everySpace))}
+        ${group(toggle('bg.bar', 'Black Menu Bar', !!draft.bar, 'Hides the notch'), toggle('everySpace', 'Show on All Spaces', S.everySpace), isPhoto ? '' : row('New One Automatically', `<select class="field" data-set="fresh">${[['off', 'Never'], ['hour', 'Every hour'], ['day', 'Every day']].map(([v, t]) => `<option value="${v}"${v === S.fresh ? ' selected' : ''}>${t}</option>`).join('')}</select>`))}
         ${action('data-setbg', busy ? 'Setting…' : 'Set Background', busy)}`;
     },
     gadgets() {
@@ -230,6 +237,13 @@
       return `<h1>Windows</h1>${Sill.mac.windowsAllowed ? '' : `<div class="ask"><p>macOS needs your permission before Sill can move windows. Click Allow, then turn on Sill in the list. After an update, macOS asks again.</p><button class="plain" data-allow>Allow…</button></div>`}
         <h2>Workspaces</h2>${group(...S.workspaces.map(w => `<div class="row workspace" data-arrangement="${esc(w.id)}"><span>${esc(w.name)}<small>${w.windows.length} ${w.windows.length === 1 ? 'window' : 'windows'}</small></span><span class="pair">${keyButton(`workspace-${w.id}`)}<button class="plain" data-bring="${esc(w.id)}">Open</button><button class="plain square" data-unsave="${esc(w.id)}" aria-label="Delete ${esc(w.name)}">${icon('x', 14)}</button></span></div>`), S.workspaces.length < 9 ? `<form id="workspaceForm" class="row find"><div><input id="workspaceName" type="text" maxlength="24" placeholder="Save open windows as…" aria-label="Name for these windows" autocomplete="off"><button class="plain">Save</button></div></form>` : '')}
         <h2>Snapping</h2>${group(toggle('windowKeys', 'Shortcuts', S.windowKeys), choice('windowModifier', 'Keys', S.windowModifier, [['ctrl-opt', '⌃⌥'], ['ctrl-opt-cmd', '⌃⌥⌘']]), slider('windowGap', 'Gaps', S.windowGap, 0, 40, 2, v => `${v}`))}`;
+    },
+    focus() {
+      const f = S.focus, m = Sill.mac, left = m.focusEnds ? Math.max(1, Math.round((m.focusEnds - Date.now()) / 6e4)) : 0;
+      return `<h1>Focus</h1>${group(toggle('focus.hide', 'One App at a Time', f.hide, 'Others step back when you switch'), toggle('focus.dim', 'Dim Everything Else', f.dim), f.dim ? slider('focus.level', 'Shade', f.level, .1, .85, .05, percent) : '', toggle('focus.clean', 'Clean Desktop Too', f.clean), `<div class="row"><span>Shortcut</span>${keyButton('focus')}</div>`)}
+        <h2>Background Apps</h2>${group(row('Hide When Not Used For', `<select class="field" data-set="focus.idle">${[[0, 'Never'], [5, '5 min'], [10, '10 min'], [30, '30 min'], [60, '1 hour']].map(([v, t]) => `<option value="${v}"${v === f.idle ? ' selected' : ''}>${t}</option>`).join('')}</select>`), `<div class="row"><span>Hide Others Now</span><span class="pair">${keyButton('hideOthers')}<button class="plain" data-hide-others>Hide</button></span></div>`)}
+        ${m.focus ? '' : group(choice('minutes', 'Session', minutes, [[25, '25 min'], [50, '50 min'], [0, 'No end']]))}
+        ${action('data-focus', m.focus ? `End Focus${left ? ` (${left} min left)` : ''}` : 'Start Focus')}`;
     },
     desktop() {
       const m = Sill.mac, total = plan ? Object.entries(plan.counts).reduce((n, [k, v]) => n + (skipped.has(k) ? 0 : v), 0) : 0, folder = String(m.shotFolder || '').replace(/\/$/, '').split('/').pop();
@@ -257,38 +271,18 @@
     if (key) $$('[data-set]', box).find(e => e.dataset.set === key && (e.type !== 'radio' || e.value === value))?.focus({ preventScroll: true });
   }
   function nav() {
-    $('#nav').innerHTML = Object.entries(SECTIONS).map(([id, name]) => `<button data-section="${id}"${id === section ? ' aria-current="page"' : ''}>${icon(id)}<span>${name}</span></button>`).join('');
+    $('#nav').innerHTML = Object.entries(SECTIONS).map(([id, name]) => `<button${id === 'panel' || id === 'dock' ? ' class="gap"' : ''} data-section="${id}"${id === section ? ' aria-current="page"' : ''}>${icon(id)}<span>${name}</span></button>`).join('');
   }
   function all() { strip(); stage(); controls(); }
 
   // ---- Doing things ----
-  async function drawImages(bg) {
-    const images = [];
-    for (const s of Sill.screens) {
-      const c = document.createElement('canvas'); c.width = Math.round(s.width * s.scale); c.height = Math.round(s.height * s.scale);
-      Backgrounds.paint(c, bg, 2, (s.menuBar || 0) * s.scale);
-      images.push({ screen: s.id, data: c.toDataURL('image/jpeg', .94).split(',')[1] });
-      c.width = c.height = 1;
-    }
-    return images;
-  }
-  async function sendBackground(bg) {
-    await Sill.call('setBackground', { images: await drawImages(bg) });
-    draft = copy(bg); if (JSON.stringify(S.background) !== JSON.stringify(bg)) Sill.patch({ background: copy(bg) });
-  }
+  const drawImages = async bg => Studio.images(bg);
+  async function sendBackground(bg) { await Studio.setBackground(bg); draft = copy(bg); }
   async function working(run) {
     if (busy) return; busy = true; controls(); await new Promise(r => setTimeout(r, 30));
     await attempt(run); busy = false; all();
   }
-  async function useLook() {
-    const l = copy(currentLook()), p = parts(l);
-    if (include.background) await sendBackground(l.background);
-    const changes = { look: lookId, style: l.style, gadgetsHidden: false };
-    if (include.layout) Object.assign(changes, { gadgets: p.gadgets, positions: p.positions, clock: { ...S.clock, kind: l.clock } });
-    await Sill.patch(changes);
-    if (include.mac) await Sill.call('mac', { changes: l.mac });
-  }
-
+  async function useLook() { await Studio.apply(lookId, include); if (include.background) draft = copy(currentLook().background); }
   async function startDayNight() {
     const phase = async part => { const l = copy(chosenLook(part)); return { images: await drawImages(l.background), look: S.dayNight[part], background: l.background, style: l.style, mac: l.mac }; };
     const { dayAt, nightAt } = S.dayNight; if (!dayAt || !nightAt || dayAt === nightAt) throw new Error('Choose two different times');
@@ -305,6 +299,7 @@
     if (a === 'inc') { include[b] = raw; return; }
     if (a === 'bg') { draft[b] = number; stage(); if (final) strip(); return; }
     if (a === 'mac') { Sill.mac[b] = number; stage(); if (final) { clearTimeout(macTimer); attempt(() => Sill.call('mac', { changes: { [b]: number } })); } return; }
+    if (id === 'minutes') { minutes = number; return; }
     if (id.startsWith('kind:')) { raw ? skipped.delete(id.slice(5)) : skipped.add(id.slice(5)); return; }
     if (id === 'login') { attempt(() => Sill.call('loginItem', { on: raw })).then(() => controls()); return; }
     const change = b ? { [a]: { ...S[a], [b]: number } } : { [a]: number };
@@ -352,7 +347,7 @@
   });
   document.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b || b.closest('[inert]')) return; const d = b.dataset;
-    if (d.section) { section = d.section; nav(); $('#inspector').scrollTop = 0; document.body.dataset.section = section; all(); }
+    if (d.section) { section = d.section; nav(); $('#inspector').scrollTop = 0; document.body.dataset.section = section; all(); if (section === 'focus') loadRunning(); }
     else if (d.look) { lookId = d.look; all(); }
     else if ('use' in d) working(useLook);
     else if ('forget' in d) { const id = lookId; lookId = 'sea'; await Sill.patch({ myLooks: S.myLooks.filter(l => l.id !== id) }); all(); }
@@ -380,6 +375,11 @@
     else if (d.place && chosen === 'world') { const c = places[d.place]; places = null; Sill.patch({ world: [...S.world, { name: c.name, tz: c.tz }].slice(0, 5) }); }
     else if (d.place) { const place = places[d.place]; places = null; Sill.patch({ weather: { ...S.weather, place } }); weather(); }
     else if (d.zone) { zone = d.zone; all(); attempt(() => Sill.call('tile', { zone: d.zone })); }
+    else if (d.keep) Sill.patch({ focus: { ...S.focus, keep: [...S.focus.keep, d.keep] } });
+    else if (d.unkeep) Sill.patch({ focus: { ...S.focus, keep: S.focus.keep.filter(b => b !== d.unkeep) } });
+    else if (d.act) { await attempt(() => Sill.call('appAct', { action: d.act, pid: +d.pid })); setTimeout(loadRunning, 300); }
+    else if ('hideOthers' in d) { const n = await attempt(() => Sill.call('hideOthers')); if (n != null) toast(n ? `${n} ${n === 1 ? 'app' : 'apps'} hidden` : 'Nothing else to hide'); setTimeout(loadRunning, 300); }
+    else if ('focus' in d) attempt(() => Sill.call('focus', { on: !Sill.mac.focus, minutes }));
     else if (d.bring) { const w = S.workspaces.find(w => w.id === d.bring); attempt(() => Sill.call('restoreWorkspace', { windows: w.windows })); }
     else if (d.unsave) { const keys = { ...S.keys }; delete keys[`workspace-${d.unsave}`]; arrangement = null; Sill.patch({ workspaces: S.workspaces.filter(w => w.id !== d.unsave), keys }); }
     else if (d.record) record(d.record);
@@ -392,6 +392,8 @@
     else if ('allow' in d) Sill.call('askWindows');
     else if ('restore' in d) attempt(() => Sill.call('restore'));
   });
+  async function loadRunning() { running = await Sill.call('running').catch(() => []); if (section === 'focus') { strip(); controls(); } }
+
   // ---- Recording a shortcut ----
   function record(name) { recording = recording === name ? null : name; Sill.call('recording', { on: !!recording }); all(); }
   document.addEventListener('keydown', e => {
@@ -402,7 +404,7 @@
     if (!((e.key === 'Backspace' || e.key === 'Delete') && !e.metaKey && !e.ctrlKey && !e.altKey)) { made = Keys.read(e); if (!made) return; if (made.reason) { toast(made.reason); return; } }
     const name = recording, keys = { ...S.keys, [name]: made };
     // One set of keys does one thing: whatever had it before gives it up.
-    if (made) for (const other of ['panel', 'clean', ...Object.keys(ZONES), ...S.workspaces.map(w => `workspace-${w.id}`)]) if (other !== name && Keys.label(other, S) === made.label) { keys[other] = null; toast(`${made.label} now belongs to this shortcut only`); }
+    if (made) for (const other of ['panel', 'clean', 'focus', 'hideOthers', ...Object.keys(ZONES), ...S.workspaces.map(w => `workspace-${w.id}`)]) if (other !== name && Keys.label(other, S) === made.label) { keys[other] = null; toast(`${made.label} now belongs to this shortcut only`); }
     recording = null; Sill.patch({ keys }); Sill.call('recording', { on: false }); all();
   }, true);
   window.addEventListener('blur', () => { if (recording) record(recording); });
@@ -426,15 +428,15 @@
   Sill.on('state', all); Sill.on('mac', all); Sill.on('screens', all);
   new ResizeObserver(stage).observe($('#stageArea'));
   const playing = () => S.gadgets.music.on ? Gadgets.loadTrack().catch(() => {}) : null;
-  setInterval(async () => { if (document.hidden) return; await playing(); stage(); }, 5000);
+  setInterval(async () => { if (document.hidden) return; await playing(); stage(); if (section === 'focus') loadRunning(); }, 5000);
   await document.fonts.ready;
   document.body.dataset.section = section; nav(); all();
-  if (S.seen !== '2.2') {
+  if (S.seen !== '2.3') {
     const first = !Object.keys(Sill.saved).length;
     const lines = first ? [['looks', 'Start with a look', 'It changes the background, gadgets and colors together.'], ['panel', 'Press ⌥ Space anywhere', 'Search apps, windows and files, or do a quick sum.'], ['windows', 'Snap windows with ⌃⌥ and the arrow keys', 'macOS asks for permission the first time.'], ['restore', 'Changed your mind?', 'Restore Mac puts your original settings back.']]
-      : [['search', 'Find any open window', 'Press ⌥ Space and type its name. Files and sums work too.'], ['workspace', 'Bring back a whole workspace', 'Save where your windows sit, then open them all again at once.'], ['desktop', 'Tidy your desktop', 'Sort loose files into folders, with undo. Or hide everything for a call.'], ['clipboard', 'Copy now, paste later', 'The side panel can remember what you copied.'], ['keys', 'Your own shortcuts', 'Click any shortcut in Sill to change it.']];
-    const box = $('#news'); box.innerHTML = `<h1>${first ? 'Welcome to Sill' : 'New in Sill 2.2'}</h1><ul>${lines.map(([g, title, text]) => `<li>${icon(g, 22)}<div><b>${title}</b><p>${text}</p></div></li>`).join('')}</ul><form method="dialog"><button class="main">${first ? 'Choose a Look' : 'Continue'}</button></form>`;
-    box.addEventListener('close', () => Sill.patch({ seen: '2.2' })); box.showModal();
+      : [['focus', 'Focus on one app', 'Hides the others and dims what is left. Set a time, or end it yourself.'], ['layers', 'Background apps step back', 'Hide apps you have not used for a while, or manage them in the side panel.'], ['search', 'Type what you want', 'Try “dark mode”, “timer 10”, “todo buy milk” or the name of a look.'], ['windows', 'Press a snap key twice', 'Halves become thirds. ⌃⌥Z puts a window back, ⌃⌥A arranges them all.'], ['background', 'A fresh background every day', 'Choose it under Background.']];
+    const box = $('#news'); box.innerHTML = `<h1>${first ? 'Welcome to Sill' : 'New in Sill 2.3'}</h1><ul>${lines.map(([g, title, text]) => `<li>${icon(g, 22)}<div><b>${title}</b><p>${text}</p></div></li>`).join('')}</ul><form method="dialog"><button class="main">${first ? 'Choose a Look' : 'Continue'}</button></form>`;
+    box.addEventListener('close', () => Sill.patch({ seen: '2.3' })); box.showModal();
   } guessCity().then(weather);
   Gadgets.loadStats().then(stage).catch(() => {});
   // Opened with --look: apply it straight away.

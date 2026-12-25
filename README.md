@@ -6,14 +6,17 @@
 
 ## What it does
 
-- **Looks.** Twelve complete setups that change the background, gadgets, light or dark mode and accent color together. Save your own and share it as a small file.
+- **Looks.** Twelve complete setups that change the background, gadgets, light or dark mode and accent color together. Save your own and share it as a small file. A fresh variation of your background can appear every day.
 - **Backgrounds.** Clouds, rain on glass, dunes, sea, silk, canyon and contours, drawn for your screen's exact size. Recolor them, or make a new variation. Your own photos work too.
-- **Gadgets.** Clock, calendar, weather, music, photo, world clock, countdown, to-do, notes, timer, Mac stats and calming sounds, in real Mac glass on your desktop.
+- **Gadgets.** Clock, calendar, weather, next events, music, photo, world clock, countdown, to-do, notes, timer, Mac stats and calming sounds, in real Mac glass on your desktop.
 - **Folder colors.** Tint any folder and add a letter or emoji.
 - **Day and night.** Two looks that swap at the times you choose.
 - **Side panel.** Press <kbd>⌥ Space</kbd> or rest the pointer on the screen edge. One search finds apps, open windows and files, and does sums. It also lists your open windows and can remember what you copied.
+- **Focus.** One app at a time: others step back when you switch, and everything behind the front window dims. Run it for 25 or 50 minutes, or until you end it.
+- **Background apps.** See what is open, then hide or quit it. Apps you have not used for a while can hide themselves.
+- **Commands.** Type `dark mode`, `timer 10`, `todo buy milk`, `left half` or the name of a look, and press Return.
 - **Workspaces.** Save where your windows sit, then bring the whole arrangement back, opening apps that are closed.
-- **Window snapping.** <kbd>⌃⌥</kbd> with the arrow keys for halves, and more for quarters and thirds.
+- **Window snapping.** <kbd>⌃⌥</kbd> with the arrow keys for halves, and more for quarters and thirds. Press a half again for a third, put a window back, or arrange them all.
 - **A tidy desktop.** Sort loose files into folders, with undo. Or hide everything at once for a call or a screenshot.
 - **Your own shortcuts.** Click any shortcut in Sill to change it.
 - **Dock and Finder.** Position, size, hiding, desktop files, and where screenshots go.
@@ -52,7 +55,8 @@ Each one is asked for only when you use the feature.
 | macOS asks about | For |
 | --- | --- |
 | Accessibility | Listing and moving other apps' windows |
-| Desktop folder | Tidying your desktop |
+| Desktop, Documents and Downloads | Finding files there, and tidying your desktop |
+| Calendar | The Up Next gadget |
 | System Events | Switching light and dark mode |
 | Spotify or Music | Showing and controlling what is playing |
 
@@ -76,6 +80,10 @@ open -a Sill --args --look "Late Bus"
 ## Add something
 
 The easiest way to help is to [share a look](CONTRIBUTING.md#share-a-look-no-code), which takes no code. [CONTRIBUTING.md](CONTRIBUTING.md) also explains how to add a background or a gadget. Ideas and bug reports are welcome in [Issues](https://github.com/ethanyen-nthu/sill/issues).
+
+## Testing
+
+`Sill --selftest <folder>` tries Sill on a real Mac: it draws every screen and gadget, hides and quits a background app (Calculator), dims the screen for a moment, sorts test files and puts them back. It writes a report and pictures to the folder and leaves your settings, background, files and clipboard alone. Every change on GitHub runs it too.
 
 ## Remove it
 

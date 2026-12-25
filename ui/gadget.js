@@ -8,6 +8,7 @@
   const dress = () => { applyTheme(box, Sill.state.style, Sill.state.background, Sill.state.gadgets[id].bare); box.style.zoom = Sill.state.gadgets[id].size || 1; };
   async function refresh() {
     if (id === 'weather') await Gadgets.loadWeather(Sill.state);
+    if (id === 'events') await Gadgets.loadAgenda().catch(() => {});
     if (id === 'music') await Gadgets.loadTrack().catch(() => {});
     if (id === 'system') await Gadgets.loadStats().catch(() => {});
     paint();
@@ -45,6 +46,7 @@
     if (b.dataset.minutes) Sill.call('timer', { minutes: +b.dataset.minutes });
     if (b.dataset.sound) { Gadgets.toggleSound(b.dataset.sound); paint(); }
     if (b.dataset.music) { Sill.call('music', { action: b.dataset.music }); setTimeout(refresh, 500); }
+    if ('calendar' in b.dataset) { Sill.call('askCalendar'); let tries = 0; const again = setInterval(() => { refresh(); if (++tries > 30) clearInterval(again); }, 2000); }
     if ('stop' in b.dataset) Sill.call('timer');
   });
 

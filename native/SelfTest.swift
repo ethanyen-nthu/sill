@@ -1,0 +1,219 @@
+// Sill: make your Mac yours. Copyright (C) 2026 ethanyen-nthu and contributors. SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
+import WebKit
+
+/// `Sill --selftest <folder>` tries the real thing on a real Mac and writes a report and pictures of every screen.
+/// It keeps its own data in that folder and never touches your settings, background, files or clipboard.
+@MainActor
+enum SelfTest {
+    static let folder: URL? = {
+        let words = ProcessInfo.processInfo.arguments
+        guard let index = words.firstIndex(of: "--selftest"), index + 1 < words.count else { return nil }
+        return URL(fileURLWithPath: words[index + 1], isDirectory: true)
+    }()
+
+    static let script = "window.SELFTEST=[];addEventListener('error',e=>SELFTEST.push(e.message));addEventListener('unhandledrejection',e=>SELFTEST.push(String(e.reason&&e.reason.message||e.reason)));"
+        // Nothing animates in a window that cannot be seen, so movement is skipped for the pictures.
+        + "Element.prototype.animate=()=>({cancel(){}});document.addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent='*,*::before,*::after{transition:none!important}';document.head.append(s)});"
+    private(set) static var drawn: [Int] = []
+    private static var lines: [String] = []
+
+    private static func check(_ name: String, _ passed: Bool, _ detail: Any = "") {
+        lines.append((passed ? "ok    " : "FAIL  ") + name + ("\(detail)".isEmpty ? "" : "  (\(detail))"))
+        if let folder { try? lines.joined(separator: "\n").write(to: folder.appendingPathComponent("report.txt"), atomically: true, encoding: .utf8) }
+    }
+    private static func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+
+    /// A look drawn during the test is measured here instead of being put on the desktop.
+    static func note(_ images: [[String: Any]]) { drawn = images.map { ($0["data"] as? String ?? "").count } }
+
+    static func run(into folder: URL) {
+        Task { @MainActor in
+            await native(folder)
+            await pages(folder)
+            let failed = lines.filter { $0.hasPrefix("FAIL") }.count
+            check("finished", true, "\(lines.count) checks, \(failed) failed")
+            exit(failed == 0 ? 0 : 1)
+        }
+    }
+
+    private static func native(_ folder: URL) async {
+        let files = FileManager.default
+        check("system", true, ProcessInfo.processInfo.operatingSystemVersionString)
+
+        _ = Stats.read()
+        await wait(1.3)
+        let stats = Stats.read()
+        for key in ["cpu", "memory", "disk"] { let value = stats[key] as? Double ?? -1; check("reads \(key)", value > 0 && value <= 1, value) }
+        check("lists apps", Launcher.apps().count > 20, Launcher.apps().count)
+        check("reads the Dock", !Launcher.dock().isEmpty, Launcher.dock().count)
+        check("draws an app icon", (Pictures.icon("/System/Library/CoreServices/Finder.app")?.count ?? 0) > 2000)
+        let mac = MacSettings.current()
+        check("reads Mac settings", mac.count == MacSettings.items.count + 1 && mac["dockSize"] is Int && mac["shotFormat"] is String, mac.count)
+        check("finds the current background", Wallpaper.current() != nil)
+        check("ships the extra looks", LookFiles.included().count >= 6, LookFiles.included().count)
+
+        // Tidy, on a folder made for the test.
+        let desk = folder.appendingPathComponent("Desk", isDirectory: true)
+        try? files.createDirectory(at: desk.appendingPathComponent("Images"), withIntermediateDirectories: true)
+        for name in ["Screenshot 1.png", "a.png", "b.pdf", "c.zzz", ".hidden", "Images/a.png"] { try? name.write(to: desk.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        let home = Tidy.desktop
+        Tidy.desktop = desk
+        let before = Set((try? files.subpathsOfDirectory(atPath: desk.path)) ?? [])
+        let moved = (try? Tidy.run(["Screenshots", "Images", "Documents"])) ?? -1
+        let sorted = Set((try? files.subpathsOfDirectory(atPath: desk.path)) ?? [])
+        check("tidy sorts files", moved == 3 && sorted.contains("Images/a 2.png") && sorted.contains("Screenshots/Screenshot 1.png") && sorted.contains("c.zzz"), moved)
+        let back = Tidy.undo()
+        check("tidy can be undone", back == 3 && Set((try? files.subpathsOfDirectory(atPath: desk.path)) ?? []) == before, back)
+        Tidy.desktop = home
+
+        // Folder icons, on the same folder.
+        let icon = NSWorkspace.shared.icon(for: .folder)
+        check("sets a folder icon", NSWorkspace.shared.setIcon(icon, forFile: desk.path, options: []) && files.fileExists(atPath: desk.path + "/Icon\r"))
+        check("takes it off again", NSWorkspace.shared.setIcon(nil, forFile: desk.path, options: []) && !files.fileExists(atPath: desk.path + "/Icon\r"))
+
+        // Snapping: every layout must stay on the screen, and halves must meet with one gap.
+        let area = CGRect(x: 0, y: 70, width: 1512, height: 880), top: CGFloat = 982
+        let all = Tiler.zones.keys.compactMap { Tiler.part(for: $0, step: 0) } + (1...9).flatMap { Tiler.grid($0) }
+        let inside = CGRect(x: 0, y: top - area.maxY, width: area.width, height: area.height).insetBy(dx: -0.5, dy: -0.5)
+        check("layouts stay on the screen", all.allSatisfy { inside.contains(Tiler.target($0, area: area, top: top, gap: 10)) }, all.count)
+        let left = Tiler.target(Tiler.part(for: "left", step: 0)!, area: area, top: top, gap: 10), right = Tiler.target(Tiler.part(for: "right", step: 0)!, area: area, top: top, gap: 10)
+        check("halves meet with one gap", abs(right.minX - left.maxX - 10) < 0.5 && abs(left.minX - 10) < 0.5, right.minX - left.maxX)
+        check("repeating steps the size", Tiler.part(for: "left", step: 1)!.2 < 0.34 && Tiler.part(for: "right", step: 2)!.0 < 0.34)
+
+        Hotkeys.reload()
+        check("registers shortcuts", Hotkeys.count == 17, Hotkeys.count)
+        Hotkeys.paused = true
+        check("pauses shortcuts", Hotkeys.count == 0)
+
+        // Hiding, on Calculator, only if you are not using it.
+        let id = "com.apple.calculator"
+        if NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+            let how = NSWorkspace.OpenConfiguration()
+            how.activates = false
+            how.addsToRecentItems = false
+            NSWorkspace.shared.openApplication(at: url, configuration: how, completionHandler: nil)
+            await wait(3)
+            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first {
+                check("lists a background app", Focus.list().contains { $0["bundle"] as? String == id })
+                try? Focus.act("hide", Int(app.processIdentifier))
+                await wait(0.8)
+                check("hides a background app", app.isHidden)
+                app.unhide()
+                await wait(0.8)
+                check("shows it again", !app.isHidden)
+                try? Focus.act("quit", Int(app.processIdentifier))
+                await wait(1.5)
+                check("quits it", app.isTerminated)
+            } else { check("opens Calculator", false) }
+        }
+        check("never hides the front or a kept app", !Focus.mayHide(bundle: "a", active: true, alreadyHidden: false, keep: []) && !Focus.mayHide(bundle: "a", active: false, alreadyHidden: false, keep: ["a"]) && Focus.mayHide(bundle: "a", active: false, alreadyHidden: false, keep: ["b"]))
+
+        // Dimming: the shade must end up directly behind the front window.
+        let front = Dimmer.stack().first?.owner
+        check("sees the window order", front != nil, Dimmer.stack().count)
+        if let front {
+            Dimmer.watching = front
+            Dimmer.start(level: 0.2)
+            await wait(0.9)
+            let mine = Set(Dimmer.windowNumbers), order = Dimmer.stack()
+            let window = order.firstIndex { $0.owner == front && !mine.contains($0.number) } ?? -5, shade = order.firstIndex { mine.contains($0.number) } ?? -1
+            check("dims just behind the front window", shade == window + 1, "window \(window), shade \(shade) of \(order.count)")
+            Dimmer.stop()
+            Dimmer.watching = nil
+            await wait(1.2)
+            check("takes the shade away", !Dimmer.stack().contains { mine.contains($0.number) }, "was \(mine), now \(Dimmer.stack().filter { mine.contains($0.number) }.map { $0.number })")
+        }
+        Store.shared.patch(["focus": ["hide": false, "dim": false, "clean": true]])
+        Focus.set(true, minutes: 25)
+        check("focus starts with a clean desktop", Focus.on && Focus.ends != nil && CleanDesktop.on)
+        Focus.set(false)
+        check("focus ends and puts it back", !Focus.on && Focus.ends == nil && !CleanDesktop.on)
+        let ranked = FileSearch.best(["/u/x/miniconda3/lib/python3/finite.py", "/u/x/Projects/a/b/refinery.txt", "/u/x/Downloads/Final report.pdf", "/u/x/Documents/my final.txt", "/u/x/Library/final"], for: "fin", home: "/u/x", count: 3)
+        check("puts your own files first", ranked == ["/u/x/Downloads/Final report.pdf", "/u/x/Documents/my final.txt", "/u/x/Projects/a/b/refinery.txt"], ranked.first ?? "none")
+        let day = Date(timeIntervalSince1970: 1_790_000_000)
+        check("knows when a fresh background is due", Studio.isDue(every: "day", last: day, now: day.addingTimeInterval(90_000)) && !Studio.isDue(every: "day", last: day, now: day.addingTimeInterval(1)) && Studio.isDue(every: "hour", last: day, now: day.addingTimeInterval(3_700)))
+        var found: [[String: String]]?
+        FileSearch.find("pdf") { found = $0 }
+        await wait(3)
+        check("asks Spotlight", found != nil, found?.count ?? -1)
+    }
+
+    private static func ask(_ host: WebHost, _ script: String) async -> String {
+        await withCheckedContinuation { next in
+            host.view.evaluateJavaScript("String(\(script))") { value, error in next.resume(returning: value as? String ?? "error: \(error?.localizedDescription ?? "")") }
+        }
+    }
+
+    private static func picture(_ host: WebHost, _ name: String, _ folder: URL) async {
+        let data: Data? = await withCheckedContinuation { next in
+            host.view.takeSnapshot(with: nil) { image, _ in
+                next.resume(returning: image.flatMap { Pictures.encode($0, width: Int($0.size.width), height: Int($0.size.height), type: .jpeg) })
+            }
+        }
+        if let data { try? data.write(to: folder.appendingPathComponent(name + ".jpg")) }
+        check("picture of \(name)", (data?.count ?? 0) > 4000, data?.count ?? 0)
+    }
+
+    private static func open(_ page: String, _ id: String, _ size: NSSize) -> WebHost {
+        let host = WebHost(page: page, id: id, clear: page != "index.html")
+        let window = QuietPanel(size: size)
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.contentView = host.holder
+        window.ignoresMouseEvents = true
+        window.alphaValue = 0
+        window.orderFrontRegardless()
+        host.window = window
+        return host
+    }
+
+    private static func pages(_ folder: URL) async {
+        let main = open("index.html", "settings", NSSize(width: 1240, height: 780))
+        await wait(6)
+        check("main window opens", await ask(main, "document.querySelectorAll('.card').length") == "12", await ask(main, "document.querySelectorAll('.card').length"))
+        await picture(main, "0-welcome", folder)
+        _ = await ask(main, "document.querySelector('#news .main')?.click()")
+        let count = Int(await ask(main, "document.querySelectorAll('#nav button').length")) ?? 0
+        check("has all its sections", count == 11, count)
+        for index in 0..<count {
+            let name = await ask(main, "(document.querySelectorAll('#nav button')[\(index)].click(), document.querySelectorAll('#nav button')[\(index)].dataset.section)")
+            await wait(2)
+            await picture(main, "\(index + 1)-\(name)", folder)
+        }
+        check("main window has no script errors", await ask(main, "SELFTEST.join(' | ')") == "", await ask(main, "SELFTEST.join(' | ')"))
+        main.close()
+
+        let panel = open("panel.html", "panel", NSSize(width: 356, height: 780))
+        await wait(3)
+        panel.send("panel", ["open": true, "focus": false])
+        await wait(1.5)
+        await picture(panel, "panel-home", folder)
+        for tab in ["windows", "clips"] {
+            _ = await ask(panel, "document.querySelector('[data-tab=\(tab)]').click()")
+            await wait(1)
+            await picture(panel, "panel-\(tab)", folder)
+        }
+        for (name, words) in [("search", "fin"), ("sum", "12*8.5"), ("command", "dark")] {
+            _ = await ask(panel, "(()=>{const q=document.querySelector('#p-query');q.value='\(words)';q.dispatchEvent(new Event('input',{bubbles:true}))})()")
+            await wait(1.5)
+            await picture(panel, "panel-\(name)", folder)
+        }
+        check("panel has no script errors", await ask(panel, "SELFTEST.join(' | ')") == "", await ask(panel, "SELFTEST.join(' | ')"))
+        panel.close()
+
+        for id in Desk.ids {
+            let gadget = open("gadget.html", id, NSSize(width: 360, height: 260))
+            await wait(1.6)
+            let problems = await ask(gadget, "SELFTEST.join(' | ')"), filled = await ask(gadget, "document.querySelector('#gadget').innerHTML.length")
+            check("gadget \(id)", problems == "" && (Int(filled) ?? 0) > 60, problems)
+            await picture(gadget, "gadget-\(id)", folder)
+            gadget.close()
+        }
+
+        // Draws a whole look at full display size, the way the side panel and scheduled backgrounds do.
+        let began = Date()
+        Studio.apply(look: "file-late-bus")
+        while drawn.isEmpty, Date().timeIntervalSince(began) < 50 { await wait(0.5) }
+        check("draws a look at full size", drawn.count == NSScreen.screens.count && drawn.allSatisfy { $0 > 200_000 }, "\(drawn) in \(Int(Date().timeIntervalSince(began))) s")
+    }
+}
