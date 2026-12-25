@@ -98,6 +98,7 @@ Choose **Restore Mac**, quit Sill from its menu bar icon, then delete the app an
 
 - macOS sets a background for one Space at a time, so Sill applies it to each Space as you visit it.
 - Apple's moving and time-of-day wallpapers may need choosing again after **Restore Mac**.
+- Dimming takes a rest while an app is in full screen, because macOS lets nothing sit behind it there.
 - Gadgets stay on the main display.
 - macOS shows Sill only the windows on the current Space.
 

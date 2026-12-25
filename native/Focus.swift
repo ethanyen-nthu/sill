@@ -140,7 +140,9 @@ enum Dimmer {
     private static var shades: [NSWindow] = []
     private static var timer: Timer?
     private static var level: CGFloat = 0.45
-    private static var behind = 0
+    private static var goal: CGFloat = 0
+    private static var refused = 0
+    static var visible: Bool { goal > 0 }
 
     /// Set only by the self-test, which has no front window of its own.
     static var watching: pid_t?
@@ -169,7 +171,7 @@ enum Dimmer {
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
         }
-        behind = 0
+        refused = 0
         follow()
     }
 
@@ -178,8 +180,9 @@ enum Dimmer {
         timer = nil
         let old = shades
         shades = []
-        behind = 0
-        fade(old, to: 0)
+        goal = 0
+        refused = 0
+        fade(old, to: 0, seconds: 0.3)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
             for shade in old {
                 shade.orderOut(nil)
@@ -188,9 +191,9 @@ enum Dimmer {
         }
     }
 
-    private static func fade(_ windows: [NSWindow], to alpha: CGFloat) {
+    private static func fade(_ windows: [NSWindow], to alpha: CGFloat, seconds: Double) {
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.3
+            context.duration = seconds
             for window in windows { window.animator().alphaValue = alpha }
         }, completionHandler: nil)
     }
@@ -205,24 +208,38 @@ enum Dimmer {
         }
     }
 
+    /// The shade shows only while it is known to sit right behind the front window. It must never cover what you are working in.
     private static func follow() {
         let mine = Set(windowNumbers)
         let windows = stack()
         let front = watching ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
-        guard let top = windows.first(where: { $0.owner == front && !mine.contains($0.number) }) else {
+        let order = windows.map { $0.number }
+        guard let place = windows.firstIndex(where: { $0.owner == front && !mine.contains($0.number) }) else {
             // Nothing to focus on, such as an empty desktop.
-            if behind != -1 { behind = -1; fade(shades, to: 0) }
+            aim(0)
             return
         }
-        // Another window of the same app opened, or something came between: go back to just behind the front one.
-        let order = windows.map { $0.number }
-        let place = order.firstIndex(of: top.number) ?? 0
-        let next = order.dropFirst(place + 1).first
-        let settled = behind == top.number && next.map { mine.contains($0) } ?? false
-        if !settled {
-            for shade in shades { shade.order(.below, relativeTo: top.number) }
-            if behind <= 0 || shades.contains(where: { $0.alphaValue < level - 0.01 }) { fade(shades, to: level) }
-            behind = top.number
-        } else if let shade = shades.first, abs(shade.alphaValue - level) > 0.02 { fade(shades, to: level) }
+        let shade = order.firstIndex { mine.contains($0) }
+        switch plan(window: place, shade: shade, refused: refused) {
+        case .show:
+            refused = 0
+            aim(level)
+        case .move(let hide):
+            for shade in shades { shade.order(.below, relativeTo: order[place]) }
+            refused = (shade ?? place) < place ? refused + 1 : 0
+            // Full-screen windows let nothing under them, so the shade stays away there.
+            if hide { aim(0, at: 0.08) }
+        }
+    }
+
+    enum Plan: Equatable { case show, move(hide: Bool) }
+    static func plan(window: Int, shade: Int?, refused: Int) -> Plan {
+        shade == window + 1 ? .show : .move(hide: (shade ?? window) < window && refused >= 1)
+    }
+
+    private static func aim(_ alpha: CGFloat, at seconds: Double = 0.3) {
+        guard goal != alpha else { return }
+        goal = alpha
+        fade(shades, to: alpha, seconds: seconds)
     }
 }

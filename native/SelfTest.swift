@@ -123,15 +123,17 @@ enum SelfTest {
                 await wait(0.3)
                 let order = Dimmer.stack()
                 let window = order.firstIndex { $0.owner == front && !mine.contains($0.number) } ?? -5, shade = order.firstIndex { mine.contains($0.number) } ?? -1
-                steady = shade == window + 1 ? steady + 1 : 0
-                seen.append("\(window)/\(shade)")
+                // Either right behind the window, or out of sight because macOS will not let it go there.
+                steady = shade == window + 1 && Dimmer.visible || shade < window && !Dimmer.visible ? steady + 1 : 0
+                seen.append("\(window)/\(shade)\(Dimmer.visible ? "" : " away")")
             }
-            check("dims just behind the front window", steady >= 4, "window/shade: \(seen.joined(separator: " ")), front \(NSRunningApplication(processIdentifier: front)?.localizedName ?? "?")")
+            check("dims behind the front window and never over it", steady >= 4, "window/shade: \(seen.joined(separator: " ")), front \(NSRunningApplication(processIdentifier: front)?.localizedName ?? "?")")
             Dimmer.stop()
             Dimmer.watching = nil
             await wait(1.2)
             check("takes the shade away", !Dimmer.stack().contains { mine.contains($0.number) }, "was \(mine), now \(Dimmer.stack().filter { mine.contains($0.number) }.map { $0.number })")
         }
+        check("hides a shade that cannot go behind", Dimmer.plan(window: 1, shade: 0, refused: 0) == .move(hide: false) && Dimmer.plan(window: 1, shade: 0, refused: 1) == .move(hide: true) && Dimmer.plan(window: 0, shade: 1, refused: 5) == .show && Dimmer.plan(window: 0, shade: 3, refused: 0) == .move(hide: false) && Dimmer.plan(window: 0, shade: nil, refused: 0) == .move(hide: false))
         Store.shared.patch(["focus": ["hide": false, "dim": false, "clean": true]])
         Focus.set(true, minutes: 25)
         check("focus starts with a clean desktop", Focus.on && Focus.ends != nil && CleanDesktop.on)
