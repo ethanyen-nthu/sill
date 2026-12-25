@@ -1,0 +1,192 @@
+// Sill: make your Mac yours. Copyright (C) 2026 ethanyen-nthu and contributors. SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
+
+/// A borderless window that may still take typing, for notes and search.
+final class QuietPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+
+    init(size: NSSize) {
+        super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        becomesKeyOnlyIfNeeded = false
+        // Hiding Sill puts away its main window. The desktop stays as it is.
+        canHide = false
+    }
+}
+
+/// The gadgets: small windows that sit on the desktop, under your other windows.
+@MainActor
+final class Desk {
+    static let ids = ["clock", "calendar", "weather", "system", "todo", "notes", "timer", "music", "photo", "world", "countdown", "sound"]
+    private var hosts: [String: WebHost] = [:]
+    private var grab: (mouse: NSPoint, origin: NSPoint)?
+
+    func sync() {
+        let gadgets = Store.shared.dict("gadgets")
+        let hidden = Store.shared.state["gadgetsHidden"] as? Bool ?? false
+        for id in Desk.ids {
+            let on = !hidden && ((gadgets[id] as? [String: Any])?["on"] as? Bool ?? false)
+            if on, hosts[id] == nil { open(id) }
+            if !on, let host = hosts.removeValue(forKey: id) { host.close() }
+        }
+        layout()
+    }
+
+    func layout() { for (id, host) in hosts { position(id, host) } }
+
+    func broadcast(_ event: String, _ payload: Any) { for host in hosts.values { host.send(event, payload) } }
+
+    private func open(_ id: String) {
+        let host = WebHost(page: "gadget.html", id: id, clear: true)
+        let window = QuietPanel(size: NSSize(width: 300, height: 200))
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        window.contentView = host.holder
+        host.window = window
+        hosts[id] = host
+        // On screen but clear until the page reports its size. macOS holds back a page whose window is not on screen.
+        window.alphaValue = 0
+        window.orderFront(nil)
+    }
+
+    func resize(_ host: WebHost, width: Double, height: Double) {
+        guard let window = host.window, hosts[host.id] === host else { return }
+        window.setContentSize(NSSize(width: min(max(width, 40), 1200), height: min(max(height, 30), 1200)))
+        position(host.id, host)
+        window.alphaValue = 1
+    }
+
+    /// Positions are 0 to 1 across the free space, so they survive a change of display.
+    private func position(_ id: String, _ host: WebHost) {
+        guard let window = host.window, let area = NSScreen.screens.first?.visibleFrame else { return }
+        let spot = Store.shared.dict("positions")[id] as? [String: Any] ?? [:]
+        let x = CGFloat((spot["x"] as? NSNumber)?.doubleValue ?? 0.5)
+        let y = CGFloat((spot["y"] as? NSNumber)?.doubleValue ?? 0.5)
+        let size = window.frame.size
+        window.setFrameOrigin(NSPoint(x: area.minX + x * max(0, area.width - size.width),
+                                      y: area.maxY - size.height - y * max(0, area.height - size.height)))
+    }
+
+    func drag(_ host: WebHost, phase: String) {
+        guard let window = host.window, let area = NSScreen.screens.first?.visibleFrame else { return }
+        let mouse = NSEvent.mouseLocation
+        if phase == "start" { grab = (mouse, window.frame.origin); return }
+        guard let grab else { return }
+        let size = window.frame.size
+        var origin = NSPoint(x: grab.origin.x + mouse.x - grab.mouse.x, y: grab.origin.y + mouse.y - grab.mouse.y)
+        origin.x = min(max(origin.x, area.minX), max(area.minX, area.maxX - size.width))
+        origin.y = min(max(origin.y, area.minY), max(area.minY, area.maxY - size.height))
+        window.setFrameOrigin(origin)
+        if phase == "end" {
+            self.grab = nil
+            var positions = Store.shared.dict("positions")
+            positions[host.id] = ["x": Double((origin.x - area.minX) / max(1, area.width - size.width)),
+                                  "y": Double((area.maxY - size.height - origin.y) / max(1, area.height - size.height))]
+            App.shared.change(["positions": positions])
+        }
+    }
+}
+
+/// The panel that slides in from the edge of the screen.
+@MainActor
+final class SidePanel: NSObject, NSWindowDelegate {
+    private let host = WebHost(page: "panel.html", id: "panel", clear: true)
+    private let window = QuietPanel(size: NSSize(width: 356, height: 700))
+    private var timer: Timer?
+    private var visible = false
+    private var byEdge = false
+    private var atEdge = 0
+    private var away = 0
+
+    override init() {
+        super.init()
+        window.level = .statusBar
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        window.contentView = host.holder
+        window.delegate = self
+        host.setGlass(true, dark: true, radius: 24)
+        host.window = window
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.watchEdge() }
+        }
+        timer.tolerance = 0.05
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private var onLeft: Bool { Store.shared.state["panelSide"] as? String == "left" }
+
+    func send(_ event: String, _ payload: Any) { host.send(event, payload) }
+
+    func toggle() { if visible { hide() } else { show(edge: false) } }
+
+    private func show(edge: Bool) {
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.screens.first else { return }
+        let area = screen.visibleFrame
+        let width: CGFloat = 356
+        window.setFrame(NSRect(x: onLeft ? area.minX : area.maxX - width, y: area.minY, width: width, height: area.height), display: true)
+        visible = true
+        byEdge = edge
+        away = 0
+        // It slides the last few points into place while it fades in.
+        let rest = window.frame
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        window.alphaValue = 0
+        window.setFrame(rest.offsetBy(dx: still ? 0 : slide, dy: 0), display: true)
+        if edge { window.orderFrontRegardless() } else { window.makeKeyAndOrderFront(nil); window.makeFirstResponder(host.view) }
+        animate(alpha: 1, to: rest, seconds: 0.24)
+        host.send("panel", ["open": true, "focus": !edge])
+    }
+
+    private var slide: CGFloat { onLeft ? -22 : 22 }
+
+    private func animate(alpha: CGFloat, to frame: NSRect, seconds: Double) {
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = seconds
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+            window.animator().alphaValue = alpha
+            window.animator().setFrame(frame, display: true)
+        }, completionHandler: nil)
+    }
+
+    func hide() {
+        guard visible else { return }
+        visible = false
+        host.send("panel", ["open": false])
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        animate(alpha: 0, to: window.frame.offsetBy(dx: still ? 0 : slide, dy: 0), seconds: 0.16)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, !self.visible else { return }
+            self.window.orderOut(nil)
+        }
+    }
+
+    func setTone(dark: Bool) { host.setGlass(true, dark: dark, radius: 24) }
+
+    func windowDidResignKey(_ notification: Notification) { hide() }
+
+    /// Opens after a short rest at the screen edge and closes when the pointer moves away.
+    private func watchEdge() {
+        let mouse = NSEvent.mouseLocation
+        if visible {
+            guard byEdge, !window.isKeyWindow else { return }
+            away = window.frame.insetBy(dx: -20, dy: -20).contains(mouse) ? 0 : away + 1
+            if away > 3 { hide() }
+            return
+        }
+        guard Store.shared.state["panelEdge"] as? Bool ?? true, NSEvent.pressedMouseButtons == 0,
+              let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) else { atEdge = 0; return }
+        let frame = screen.frame
+        let touching = onLeft ? mouse.x <= frame.minX + 1 : mouse.x >= frame.maxX - 2
+        // The corners are left alone because macOS has its own hot corners.
+        let inMiddle = mouse.y > frame.minY + frame.height * 0.2 && mouse.y < frame.maxY - frame.height * 0.2
+        atEdge = touching && inMiddle ? atEdge + 1 : 0
+        if atEdge == 3 { show(edge: true) }
+    }
+}

@@ -1,0 +1,90 @@
+<p align="center"><img src="docs/icon.png" width="128" alt="Sill's icon: a sunset over the sea through an arched window"></p>
+<h1 align="center">Sill</h1>
+<p align="center">Make your Mac yours. Rendered backgrounds, glass gadgets, a side panel and one-click looks.<br>Free and open source, with no account and no tracking.</p>
+
+![Sill's main window with the Late Bus look: city lights through a rainy window](docs/late-bus.webp)
+
+## What it does
+
+- **Looks.** Twelve complete setups that change the background, gadgets, light or dark mode and accent color together. Save your own and share it as a small file.
+- **Backgrounds.** Clouds, rain on glass, dunes, sea, silk, canyon and contours, drawn for your screen's exact size. Recolor them, or make a new variation. Your own photos work too.
+- **Gadgets.** Clock, calendar, weather, music, photo, world clock, countdown, to-do, notes, timer, Mac stats and calming sounds, in real Mac glass on your desktop.
+- **Folder colors.** Tint any folder and add a letter or emoji.
+- **Day and night.** Two looks that swap at the times you choose.
+- **Side panel.** Press <kbd>⌥ Space</kbd> or rest the pointer on the screen edge for app search, folders, window layouts and quick controls.
+- **Window snapping.** <kbd>⌃⌥</kbd> with the arrow keys for halves, and more for quarters and thirds.
+- **Dock and Finder.** Position, size, hiding, desktop files and other settings that are usually scattered.
+- **A way back.** **Restore Mac** returns the Dock, Finder, colors and background to how they were.
+
+![Eight of Sill's rendered backgrounds](docs/backgrounds.webp)
+
+| Day and night | Folder colors |
+| --- | --- |
+| ![A preview split between a dune look by day and a sea look by night](docs/day-and-night.webp) | ![A green folder with twelve colors to choose from](docs/folder-colors.webp) |
+
+Pictures are drawn from the app's own screens with sample data.
+
+## Install
+
+Sill needs macOS 13 or later, on Apple silicon or Intel.
+
+1. Download `Sill.dmg` from [Releases](https://github.com/ethanyen-nthu/sill/releases) and drag Sill to Applications.
+2. Open it. macOS will say it can't check the app, because Sill is not signed with a paid Apple developer account.
+3. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. You do this once per version.
+
+If you would rather not trust a download, build it yourself in about a minute:
+
+```
+git clone https://github.com/ethanyen-nthu/sill
+cd sill
+./build.sh install
+```
+
+This needs Apple's free Command Line Tools (`xcode-select --install`), not Xcode.
+
+## Permissions
+
+Each one is asked for only when you use the feature.
+
+| macOS asks about | For |
+| --- | --- |
+| Accessibility | Moving other apps' windows |
+| System Events | Switching light and dark mode |
+| Spotify or Music | Showing and controlling what is playing |
+
+**Window snapping stopped after an update?** macOS ties the Accessibility permission to one exact version. Open **Windows** in Sill, click **Allow…** and turn it on again.
+
+## Your data
+
+Everything stays in `~/Library/Application Support/Sill`. Sill goes online only for these:
+
+- **Weather and city search:** [Open-Meteo](https://open-meteo.com) receives the location of the city, or the name you search for. The first time, it looks up the city your time zone is named after.
+- **Album art:** if you use the Music gadget with Spotify, the cover loads from Spotify.
+
+## Scripts and Shortcuts
+
+Apply a look from Terminal or a Shortcut. Quit Sill first if it is open.
+
+```
+open -a Sill --args --look "Late Bus"
+```
+
+## Add something
+
+The easiest way to help is to [share a look](CONTRIBUTING.md#share-a-look-no-code), which takes no code. [CONTRIBUTING.md](CONTRIBUTING.md) also explains how to add a background or a gadget. Ideas and bug reports are welcome in [Issues](https://github.com/ethanyen-nthu/sill/issues).
+
+## Remove it
+
+Choose **Restore Mac**, quit Sill from its menu bar icon, then delete the app and `~/Library/Application Support/Sill`. Folder colors go back with **Folder Colors > Restore Original Icons…**.
+
+## Limits
+
+- macOS sets a background for one Space at a time, so Sill applies it to each Space as you visit it.
+- Apple's moving and time-of-day wallpapers may need choosing again after **Restore Mac**.
+- Gadgets stay on the main display.
+
+## License
+
+Copyright (C) 2026 ethanyen-nthu and contributors. Sill is free software under the [GNU General Public License](LICENSE), version 3 or later: use it, change it and share it, and keep your version open too.
+
+Also included: [Big Shoulders](licenses/big-shoulders-display.txt) (SIL Open Font License) and [Lucide](licenses/lucide-static.txt) icons (ISC). Weather data from Open-Meteo (CC BY 4.0).

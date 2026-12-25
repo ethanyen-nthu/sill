@@ -1,0 +1,245 @@
+// Sill: make your Mac yours. Copyright (C) 2026 ethanyen-nthu and contributors. SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
+import ServiceManagement
+
+@main
+enum Main {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        app.delegate = App.shared
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+}
+
+@MainActor
+final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    static let shared = App()
+    var desk: Desk?
+    var panel: SidePanel?
+    private var settings: WebHost?
+    private var statusItem: NSStatusItem?
+    private var awake: NSObjectProtocol?
+    private var chime: Timer?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMenus()
+        Store.shared.patch(["timer": NSNull()])
+        desk = Desk()
+        panel = SidePanel()
+        desk?.sync()
+        reloadHotkeys()
+        DayNight.start()
+
+        Tiler.lastApp = NSWorkspace.shared.frontmostApplication
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(appChanged(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(spaceChanged(_:)), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged(_:)), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+
+        // Opened at login, it stays quiet. The first time, and when you open it yourself, it shows its window.
+        let openedAtLogin = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: 0x70726474)?.enumCodeValue == 0x6C676974
+        if !openedAtLogin { openSettings() }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { openSettings(); return true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    // MARK: State shared with the pages
+
+    /// `open -a Sill --args --look "Late Bus"` applies a look, for scripts and Shortcuts.
+    private var wantedLook: String? {
+        let words = ProcessInfo.processInfo.arguments
+        guard let index = words.firstIndex(of: "--look"), index + 1 < words.count else { return nil }
+        return words[index + 1]
+    }
+
+    func snapshot() -> [String: Any] {
+        var state = Store.shared.state
+        state.removeValue(forKey: "originals")
+        for key in ["backgroundFiles", "schedule", "phase"] { state.removeValue(forKey: key) }
+        let screens = NSScreen.screens.map { screen -> [String: Any] in
+            ["id": screen.idString, "width": Double(screen.frame.width), "height": Double(screen.frame.height),
+             "scale": Double(screen.backingScaleFactor), "name": screen.localizedName,
+             "menuBar": Double(max(0, screen.frame.maxY - screen.visibleFrame.maxY))]
+        }
+        return ["state": state, "screens": screens, "mac": macSnapshot(), "dock": Launcher.dock(),
+                "looks": LookFiles.included(), "wanted": wantedLook ?? NSNull()]
+    }
+
+    private func macSnapshot() -> [String: Any] {
+        var mac = MacSettings.current()
+        mac["awake"] = awake != nil
+        mac["loginItem"] = SMAppService.mainApp.status == .enabled
+        mac["windowsAllowed"] = Tiler.allowed
+        mac["canRestore"] = Store.shared.state["originals"] != nil
+        return mac
+    }
+
+    func change(_ changes: [String: Any], except sender: WebHost? = nil) {
+        guard !changes.isEmpty else { return }
+        Store.shared.patch(changes)
+        if changes["gadgets"] != nil || changes["positions"] != nil || changes["gadgetsHidden"] != nil { desk?.sync() }
+        if ["panelKey", "windowKeys", "windowModifier"].contains(where: { changes[$0] != nil }) { reloadHotkeys() }
+        broadcast("state", changes)
+    }
+
+    private func broadcast(_ event: String, _ payload: Any) {
+        desk?.broadcast(event, payload)
+        panel?.send(event, payload)
+        settings?.send(event, payload)
+    }
+
+    /// The Dock and appearance take a moment to change, so read them again shortly after.
+    func refreshMacSoon() {
+        broadcast("mac", macSnapshot())
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.broadcast("mac", self.macSnapshot()) }
+    }
+
+    private var waiting = false
+
+    /// Tells the pages as soon as the switch is turned on, for up to five minutes after asking.
+    func waitForPermission(tries: Int = 150) {
+        if tries == 150 { guard !waiting else { return }; waiting = true }
+        guard tries > 0, !Tiler.allowed else {
+            waiting = false
+            broadcast("mac", macSnapshot())
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.waitForPermission(tries: tries - 1) }
+    }
+
+    private func reloadHotkeys() { Hotkeys.reload { App.shared.panel?.toggle() } }
+
+    func setAwake(_ on: Bool) {
+        if let awake { ProcessInfo.processInfo.endActivity(awake) }
+        awake = on ? ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled], reason: "Keep awake is on in Sill") : nil
+        refreshMacSoon()
+    }
+
+    /// Runs here and not in the gadget, because macOS pauses pages that are covered by other windows.
+    func setTimer(minutes: Double?) {
+        chime?.invalidate()
+        chime = nil
+        guard let minutes, minutes > 0, minutes <= 600 else { change(["timer": NSNull()]); return }
+        let end = Date().addingTimeInterval(minutes * 60)
+        change(["timer": ["end": end.timeIntervalSince1970 * 1000, "minutes": minutes]])
+        let timer = Timer(fire: end, interval: 0, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                NSSound(named: "Glass")?.play()
+                App.shared.change(["timer": NSNull()])
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        chime = timer
+    }
+
+    // MARK: Things macOS tells us
+
+    @objc private func appChanged(_ note: Notification) {
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        Tiler.lastApp = app
+    }
+
+    @objc private func spaceChanged(_ note: Notification) { Wallpaper.spaceChanged() }
+
+    @objc private func screensChanged(_ note: Notification) {
+        desk?.layout()
+        Wallpaper.spaceChanged()
+        settings?.send("screens", snapshot()["screens"] ?? [])
+    }
+
+    // MARK: Main window and menus
+
+    @objc func openSettings() {
+        if settings == nil {
+            let host = WebHost(page: "index.html", id: "settings", clear: false)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 780),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.title = "Sill"
+            window.isReleasedWhenClosed = false
+            // The page fills the whole window. The empty toolbar gives the close buttons their roomier Mac position.
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.toolbar = NSToolbar(identifier: "main")
+            window.toolbarStyle = .unified
+            window.titlebarSeparatorStyle = .none
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.backgroundColor = NSColor(srgbRed: 0.075, green: 0.07, blue: 0.068, alpha: 1)
+            window.contentMinSize = NSSize(width: 1040, height: 660)
+            window.contentView = host.holder
+            window.delegate = self
+            window.center()
+            host.window = window
+            settings = host
+        }
+        NSApp.setActivationPolicy(.regular)
+        settings?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        refreshMacSoon()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { settings?.send("mac", macSnapshot()) }
+
+    func windowWillClose(_ notification: Notification) {
+        guard settings != nil else { return }
+        settings?.window = nil
+        settings?.close()
+        settings = nil
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    @objc private func openReleases() { open("https://github.com/ethanyen-nthu/sill/releases") }
+    @objc private func openLooks() { open("https://github.com/ethanyen-nthu/sill/tree/main/looks") }
+    private func open(_ address: String) { if let url = URL(string: address) { NSWorkspace.shared.open(url) } }
+
+    @objc private func togglePanel() { panel?.toggle() }
+    @objc private func toggleGadgets() {
+        let hidden = Store.shared.state["gadgetsHidden"] as? Bool ?? false
+        change(["gadgetsHidden": !hidden])
+    }
+
+    private func item(_ title: String, _ action: Selector, _ key: String = "", mine: Bool = false) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        if mine { item.target = self }
+        return item
+    }
+
+    private func buildMenus() {
+        let bar = NSMenu()
+        // Without an Edit menu, copy and paste shortcuts would not work in notes and search.
+        let menus: [(String, [NSMenuItem])] = [
+            ("Sill", [item("About Sill", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+                      item("Check for Updates…", #selector(openReleases), mine: true),
+                      item("More Looks…", #selector(openLooks), mine: true),
+                      item("Hide Sill", #selector(NSApplication.hide(_:)), "h"),
+                      item("Quit Sill", #selector(NSApplication.terminate(_:)), "q")]),
+            ("Edit", [item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "Z"),
+                      item("Cut", #selector(NSText.cut(_:)), "x"), item("Copy", #selector(NSText.copy(_:)), "c"),
+                      item("Paste", #selector(NSText.paste(_:)), "v"), item("Select All", #selector(NSText.selectAll(_:)), "a")]),
+            ("Window", [item("Close", #selector(NSWindow.performClose(_:)), "w"),
+                        item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")]),
+        ]
+        for (title, items) in menus {
+            let holder = NSMenuItem()
+            let menu = NSMenu(title: title)
+            items.forEach { menu.addItem($0) }
+            holder.submenu = menu
+            bar.addItem(holder)
+        }
+        NSApp.mainMenu = bar
+
+        let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        status.button?.image = NSImage(systemSymbolName: "window.shade.open", accessibilityDescription: "Sill")
+            ?? NSImage(systemSymbolName: "macwindow", accessibilityDescription: "Sill")
+        let menu = NSMenu()
+        menu.addItem(item("Customize…", #selector(openSettings), mine: true))
+        menu.addItem(item("Side Panel", #selector(togglePanel), mine: true))
+        menu.addItem(item("Show or Hide Gadgets", #selector(toggleGadgets), mine: true))
+        menu.addItem(.separator())
+        menu.addItem(item("Quit Sill", #selector(NSApplication.terminate(_:)), "q"))
+        status.menu = menu
+        statusItem = status
+    }
+}

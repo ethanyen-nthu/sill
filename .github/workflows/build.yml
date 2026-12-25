@@ -1,0 +1,74 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  looks:
+    name: Check looks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test tests/*.test.js
+
+  app:
+    name: Build the app
+    needs: looks
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh universal
+      - name: Open it and take pictures
+        # Proves that the built app starts, applies a look and draws its gadgets on a real Mac.
+        run: |
+          mkdir -p shots
+          open build/Sill.app
+          sleep 12; pgrep -x Sill
+          screencapture -x shots/1-window.png || true
+          pkill -x Sill; sleep 2
+          open build/Sill.app --args --look "Late Bus"
+          sleep 45; pgrep -x Sill
+          screencapture -x shots/2-applied.png || true
+          osascript -e 'tell application "System Events" to set visible of process "Sill" to false' || true
+          sleep 3; screencapture -x shots/3-desktop.png || true
+        timeout-minutes: 5
+      - name: Package
+        run: |
+          ditto -c -k --keepParent build/Sill.app Sill.zip
+          mkdir dmg && cp -R build/Sill.app dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname Sill -srcfolder dmg -ov -format UDZO Sill.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sill
+          path: |
+            Sill.zip
+            Sill.dmg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Sill
+      - run: gh release create "$TAG" Sill.dmg Sill.zip --repo "$REPO" --title "Sill ${TAG#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}

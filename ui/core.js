@@ -1,0 +1,122 @@
+// Copyright (C) 2026 ethanyen-nthu and contributors. SPDX-License-Identifier: GPL-3.0-or-later
+// The link to the Mac app, the shared settings, and the ready-made looks.
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const esc = text => String(text ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const copy = value => JSON.parse(JSON.stringify(value));
+
+const Sill = (() => {
+  const waiting = new Map(), listeners = {};
+  let ticket = 0;
+  const api = {
+    state: {}, screens: [], mac: {},
+    call(cmd, args = {}) {
+      return new Promise((resolve, reject) => {
+        waiting.set(++ticket, { resolve, reject });
+        window.webkit.messageHandlers.sill.postMessage({ cmd, args, ticket });
+      });
+    },
+    answer(id, ok, value) { const w = waiting.get(id); waiting.delete(id); if (w) ok ? w.resolve(value) : w.reject(new Error(value)); },
+    on(event, run) { (listeners[event] ||= []).push(run); },
+    emit(event, value) { (listeners[event] || []).forEach(run => run(value)); },
+    receive(event, value) {
+      if (event === 'state') Object.assign(api.state, value);
+      if (event === 'mac') api.mac = value;
+      if (event === 'screens') api.screens = value;
+      api.emit(event, value);
+    },
+    patch(changes) {
+      Object.assign(api.state, copy(changes));
+      api.emit('state', changes);
+      return api.call('patch', { changes });
+    },
+    async start() {
+      const first = await api.call('boot'); api.saved = first.state;
+      api.state = { ...copy(DEFAULTS), ...first.state };
+      api.state.gadgets = { ...copy(DEFAULTS.gadgets), ...api.state.gadgets };
+      api.state.positions = { ...copy(DEFAULTS.positions), ...api.state.positions };
+      api.screens = first.screens; api.mac = first.mac; api.dock = first.dock || []; api.shared = first.looks || []; api.wanted = first.wanted || null;
+    },
+  };
+  return api;
+})();
+
+const GADGETS = {
+  clock: { name: 'Clock' }, calendar: { name: 'Calendar' }, weather: { name: 'Weather' }, system: { name: 'This Mac' },
+  todo: { name: 'To-do' }, notes: { name: 'Notes' }, timer: { name: 'Timer' },
+  music: { name: 'Music' }, photo: { name: 'Photo' }, world: { name: 'World Clock' }, countdown: { name: 'Countdown' }, sound: { name: 'Sounds' },
+};
+const FACES = {
+  sf: { name: 'San Francisco', css: '-apple-system', weight: 600 },
+  rounded: { name: 'Rounded', css: 'ui-rounded', weight: 600 },
+  serif: { name: 'New York', css: 'ui-serif', weight: 500 },
+  poster: { name: 'Big Shoulders', css: "'Big Shoulders'", weight: 650 },
+};
+const DEFAULTS = {
+  style: { face: 'sf', tone: 'dark', card: 'glass', accent: '#ffc9a0', radius: 24 },
+  gadgets: Object.fromEntries(Object.keys(GADGETS).map(id => [id, { on: false, size: 1 }])),
+  positions: { clock: { x: 0.02, y: 0.02 }, calendar: { x: 0.98, y: 0.02 }, weather: { x: 0.02, y: 0.5 }, system: { x: 0.98, y: 0.55 }, todo: { x: 0.7, y: 0.95 }, notes: { x: 0.02, y: 0.95 }, timer: { x: 0.5, y: 0.95 }, music: { x: 0.02, y: 0.95 }, photo: { x: 0.98, y: 0.02 }, world: { x: 0.5, y: 0.02 }, countdown: { x: 0.5, y: 0.5 }, sound: { x: 0.98, y: 0.95 } },
+  clock: { kind: 'digital', day24: true, monday: true }, weather: { place: null, unit: 'c' },
+  world: [{ name: 'London', tz: 'Europe/London' }, { name: 'New York', tz: 'America/New_York' }], countdown: { name: 'New Year', date: '' }, frame: 0,
+  dayNight: { on: false, day: 'dunes', night: 'sea', dayAt: '07:00', nightAt: '18:00' },
+  notes: '', todos: [], pins: [], folders: [], myLooks: [],
+  everySpace: true, gadgetsHidden: false, panelSide: 'right', panelEdge: true, panelKey: true,
+  windowKeys: true, windowModifier: 'ctrl-opt', windowGap: 10,
+};
+
+// Accent numbers are macOS's own: -1 graphite, 0 red, 1 orange, 2 yellow, 3 green, 4 blue, 5 purple, 6 pink, 99 multicolor.
+const look = (name, kind, palette, seed, style, mac, gadgets, extra = {}) => ({
+  name, mac, style: { radius: 24, card: 'glass', ...style }, clock: extra.clock || 'digital',
+  background: { kind, colors: Backgrounds.kinds[kind].palettes[palette], seed, blur: 0, dim: 0, grain: 0, ...extra.background },
+  gadgets,
+});
+const LOOKS = {
+  sea: look('Last Light', 'sea', 0, 7, { face: 'sf', tone: 'dark', accent: '#ffc9a0' }, { dark: true, accent: 1 },
+    { clock: [0.5, 0.08, 1.35, true], weather: [0.015, 0.02, 1], calendar: [0.985, 0.02, 1] }),
+  dunes: look('Dry Season', 'dunes', 0, 8, { face: 'serif', tone: 'light', accent: '#b4551f' }, { dark: false, accent: 1 },
+    { clock: [0.015, 0.02, 1], weather: [0.985, 0.02, 1], todo: [0.985, 0.5, 1] }),
+  ember: look('Ember', 'silk', 0, 9, { face: 'poster', tone: 'dark', accent: '#ffb27a' }, { dark: true, accent: 1 },
+    { clock: [0.04, 0.9, 1.2, true], system: [0.985, 0.02, 1] }, { clock: 'words' }),
+  graphite: look('Graphite', 'silk', 2, 4, { face: 'sf', tone: 'dark', accent: '#e9e4dc' }, { dark: true, accent: -1 },
+    { clock: [0.015, 0.02, 1], calendar: [0.015, 0.42, 1], notes: [0.985, 0.02, 1], system: [0.985, 0.5, 1] }, { clock: 'analog' }),
+  canyon: look('Canyon', 'strata', 0, 3, { face: 'rounded', tone: 'dark', accent: '#ffd08a' }, { dark: false, accent: 0 },
+    { clock: [0.015, 0.02, 1], weather: [0.015, 0.42, 1], timer: [0.985, 0.02, 1], todo: [0.985, 0.35, 1] }),
+  tide: look('Low Tide', 'tide', 0, 7, { face: 'serif', tone: 'dark', accent: '#f0b35a' }, { dark: true, accent: 3 },
+    { clock: [0.015, 0.02, 1], calendar: [0.985, 0.02, 1], notes: [0.985, 0.5, 1] }),
+};
+const layoutOf = l => ({
+  gadgets: Object.fromEntries(Object.keys(GADGETS).map(id => [id, { on: !!l.gadgets[id], size: l.gadgets[id]?.[2] || 1, bare: !!l.gadgets[id]?.[3] }])),
+  positions: { ...copy(DEFAULTS.positions), ...Object.fromEntries(Object.entries(l.gadgets).map(([id, g]) => [id, { x: g[0], y: g[1] }])) },
+});
+
+// Colors for gadgets and the side panel, worked out from the background so they always belong to it.
+function themeVars(style, background) {
+  const sorted = [...(background?.colors || LOOKS.sea.background.colors)].slice(0, 4).sort((a, b) => Backgrounds.light(a) - Backgrounds.light(b));
+  const dark = Backgrounds.mix(sorted[0], '#000000', 0.45), pale = Backgrounds.mix(sorted[3], '#ffffff', 0.7);
+  const isLight = style.tone === 'light', surface = isLight ? pale : dark, ink = isLight ? Backgrounds.mix(sorted[0], '#000000', 0.55) : Backgrounds.mix(sorted[3], '#ffffff', 0.6);
+  const face = FACES[style.face] || FACES.sf, clear = style.card !== 'solid';
+  const over = isLight ? '#1c1a18' : '#ffffff';
+  return {
+    '--g-surface': surface, '--g-glass': surface + (isLight ? 'b8' : '80'), '--g-ink': clear ? (isLight ? '#1c1a18' : '#ffffff') : ink,
+    '--g-muted': clear ? over + (isLight ? 'b0' : 'c4') : Backgrounds.mix(ink, surface, 0.28), '--g-line': over + '2b', '--g-field': over + '17',
+    '--g-accent': style.accent, '--g-on-accent': Backgrounds.light(style.accent) > 0.42 ? '#1a1714' : '#fffdf8',
+    '--g-face': `${face.css}, -apple-system, 'PingFang TC', sans-serif`, '--g-weight': face.weight, '--g-radius': `${style.radius ?? 24}px`,
+    '--g-edge': isLight ? '#ffffff80' : '#ffffff2e', '--g-halo': isLight ? '#ffffff59' : '#00000052',
+  };
+}
+function applyTheme(element, style, background, bare = false) {
+  for (const [key, value] of Object.entries(themeVars(style, background))) element.style.setProperty(key, value);
+  element.dataset.card = bare ? 'bare' : style.card; element.dataset.tone = style.tone; element.dataset.face = style.face;
+}
+
+const ZONES = {
+  left: ['Left half', 0, 0, .5, 1, '←'], right: ['Right half', .5, 0, .5, 1, '→'], top: ['Top half', 0, 0, 1, .5, '↑'], bottom: ['Bottom half', 0, .5, 1, .5, '↓'],
+  topLeft: ['Top left', 0, 0, .5, .5, 'U'], topRight: ['Top right', .5, 0, .5, .5, 'I'], bottomLeft: ['Bottom left', 0, .5, .5, .5, 'J'], bottomRight: ['Bottom right', .5, .5, .5, .5, 'K'],
+  leftThird: ['Left third', 0, 0, 1 / 3, 1, 'D'], middleThird: ['Middle third', 1 / 3, 0, 1 / 3, 1, 'F'], rightThird: ['Right third', 2 / 3, 0, 1 / 3, 1, 'G'],
+  fill: ['Fill the screen', 0, 0, 1, 1, '↩'], center: ['Center', .15, .08, .7, .84, 'C'], nextDisplay: ['Next display', 0, 0, 0, 0, 'N'],
+};
+const zoneIcon = id => {
+  if (id === 'nextDisplay') return icon('next', 20);
+  const [, x, y, w, h] = ZONES[id];
+  return `<svg width="28" height="19" viewBox="0 0 28 19" aria-hidden="true"><rect x=".75" y=".75" width="26.5" height="17.5" rx="3.25" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".55"/><rect x="${3 + x * 22}" y="${3 + y * 13}" width="${w * 22}" height="${h * 13}" rx="1.25" fill="currentColor"/></svg>`;
+};

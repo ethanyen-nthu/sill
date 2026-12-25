@@ -1,0 +1,47 @@
+{
+  "name": "Night Shift",
+  "author": "Sill",
+  "background": {
+    "kind": "clouds",
+    "colors": [
+      "#0b1430",
+      "#2f3f6e",
+      "#4a5a8c",
+      "#0d1530",
+      "#dfe6ff"
+    ],
+    "seed": 8,
+    "dim": 0,
+    "blur": 0,
+    "grain": 0,
+    "bar": false
+  },
+  "style": {
+    "face": "sf",
+    "tone": "dark",
+    "card": "glass",
+    "accent": "#b9c8ff",
+    "radius": 24
+  },
+  "clock": "digital",
+  "dark": true,
+  "accent": 4,
+  "gadgets": {
+    "clock": {
+      "x": 0.5,
+      "y": 0.08,
+      "size": 1.35,
+      "bare": true
+    },
+    "system": {
+      "x": 0.985,
+      "y": 0.02,
+      "size": 1
+    },
+    "timer": {
+      "x": 0.015,
+      "y": 0.02,
+      "size": 1
+    }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "name": "Blush",
+  "author": "Sill",
+  "background": {
+    "kind": "silk",
+    "colors": [
+      "#2a1a24",
+      "#a86a78",
+      "#e8b9b0",
+      "#fff2ea",
+      "#f7d9cc"
+    ],
+    "seed": 3,
+    "dim": 0,
+    "blur": 0,
+    "grain": 0,
+    "bar": false
+  },
+  "style": {
+    "face": "serif",
+    "tone": "light",
+    "card": "glass",
+    "accent": "#a8405c",
+    "radius": 24
+  },
+  "clock": "digital",
+  "dark": false,
+  "accent": 6,
+  "gadgets": {
+    "clock": {
+      "x": 0.015,
+      "y": 0.02,
+      "size": 1
+    },
+    "photo": {
+      "x": 0.985,
+      "y": 0.02,
+      "size": 1
+    },
+    "todo": {
+      "x": 0.015,
+      "y": 0.96,
+      "size": 1
+    }
+  }
+}

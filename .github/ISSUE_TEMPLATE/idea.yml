@@ -1,0 +1,6 @@
+name: Idea
+description: A gadget, background or feature you would like
+body:
+  - type: textarea
+    attributes: { label: What would you like to do, description: Say what you want to do on your Mac, not only what to build. }
+    validations: { required: true }

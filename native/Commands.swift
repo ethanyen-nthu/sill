@@ -1,0 +1,141 @@
+// Sill: make your Mac yours. Copyright (C) 2026 ethanyen-nthu and contributors. SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
+import ServiceManagement
+
+struct Problem: LocalizedError {
+    let text: String
+    var errorDescription: String? { text }
+}
+
+/// Everything the pages can ask the app to do.
+@MainActor
+enum Commands {
+    private static let editable: Set<String> = [
+        "look", "background", "style", "gadgets", "positions", "notes", "todos", "clock", "weather", "myLooks",
+        "everySpace", "gadgetsHidden", "panelSide", "panelEdge", "panelKey", "pins", "folders",
+        "windowKeys", "windowModifier", "windowGap", "world", "countdown", "frame", "dayNight",
+    ]
+
+    static func run(_ command: String, _ args: [String: Any], from host: WebHost) throws -> Any? {
+        let app = App.shared
+        switch command {
+        case "boot": return app.snapshot()
+        case "patch":
+            guard let changes = args["changes"] as? [String: Any] else { throw Problem(text: "Nothing to save") }
+            app.change(changes.filter { editable.contains($0.key) }, except: host)
+        case "setBackground":
+            guard let images = args["images"] as? [[String: Any]], !images.isEmpty else { throw Problem(text: "No picture was made") }
+            do { try Wallpaper.set(images) } catch { throw Problem(text: "The picture could not be saved: \(error.localizedDescription)") }
+        case "pickPhoto": return Wallpaper.pickPhoto() ? Wallpaper.photoData() : nil
+        case "currentPicture": return Wallpaper.current()
+        case "photo": return Wallpaper.photoData()
+        case "mac":
+            MacSettings.set(args["changes"] as? [String: Any] ?? [:])
+            app.refreshMacSoon()
+        case "restore":
+            MacSettings.restore()
+            var dayNight = Store.shared.dict("dayNight")
+            dayNight["on"] = false
+            app.change(["gadgetsHidden": true, "dayNight": dayNight])
+            app.refreshMacSoon()
+        case "apps": return Launcher.apps()
+        case "icon": return Pictures.icon(try path(args))
+        case "open":
+            guard NSWorkspace.shared.open(URL(fileURLWithPath: try path(args))) else { throw Problem(text: "That could not be opened") }
+            app.panel?.hide()
+        case "pickFolder": return Launcher.pickFolder()
+        case "tile":
+            guard Tiler.allowed else { Tiler.askPermission(); throw Problem(text: "Turn on Sill in Accessibility, then try again") }
+            app.panel?.hide()
+            Tiler.place(args["zone"] as? String ?? "")
+        case "askWindows": Tiler.askPermission()
+        case "awake": app.setAwake(args["on"] as? Bool ?? false)
+        case "timer": app.setTimer(minutes: (args["minutes"] as? NSNumber)?.doubleValue)
+        case "loginItem":
+            do {
+                if args["on"] as? Bool ?? false { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            } catch { throw Problem(text: "macOS refused that: \(error.localizedDescription)") }
+            app.refreshMacSoon()
+        case "track": return NowPlaying.read()
+        case "music": NowPlaying.press(args["action"] as? String ?? "")
+        case "pickFrame": return Wallpaper.pickFrame()
+        case "framePhoto": return Wallpaper.frameData()
+        case "folderIcon": return Folders.original()
+        case "setFolderIcons": return try Folders.paint(args["data"] as? String ?? "")
+        case "resetFolderIcons": return try Folders.reset()
+        case "saveLook": try LookFiles.save(args["name"] as? String ?? "", args["text"] as? String ?? "")
+        case "openLook": return try LookFiles.open()
+        case "dayNight": if args["on"] as? Bool ?? false { try DayNight.turnOn(args) } else { DayNight.turnOff() }
+        case "stats": return Stats.read()
+        case "drag": app.desk?.drag(host, phase: args["phase"] as? String ?? "")
+        case "size":
+            app.desk?.resize(host, width: (args["width"] as? NSNumber)?.doubleValue ?? 0, height: (args["height"] as? NSNumber)?.doubleValue ?? 0)
+            host.setGlass(args["glass"] as? Bool ?? false, dark: args["dark"] as? Bool ?? true, radius: CGFloat((args["radius"] as? NSNumber)?.doubleValue ?? 24))
+        case "panelTone": app.panel?.setTone(dark: args["dark"] as? Bool ?? true)
+        case "hidePanel": app.panel?.hide()
+        case "settings":
+            app.panel?.hide()
+            app.openSettings()
+        default: throw Problem(text: "Unknown request: \(command)")
+        }
+        return nil
+    }
+
+    private static func path(_ args: [String: Any]) throws -> String {
+        guard let path = args["path"] as? String, path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else {
+            throw Problem(text: "It is no longer there")
+        }
+        return path
+    }
+}
+
+@MainActor
+enum Launcher {
+    static func apps() -> [[String: String]] {
+        let home = NSHomeDirectory()
+        let folders = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", home + "/Applications"]
+        var seen: Set<String> = []
+        var out: [[String: String]] = []
+        func add(_ path: String) {
+            var name = FileManager.default.displayName(atPath: path)
+            if name.hasSuffix(".app") { name = String(name.dropLast(4)) }
+            if seen.insert(name).inserted { out.append(["name": name, "path": path]) }
+        }
+        add("/System/Library/CoreServices/Finder.app")
+        for folder in folders {
+            for item in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] {
+                let path = folder + "/" + item
+                if item.hasSuffix(".app") { add(path); continue }
+                // Some makers put their apps one folder down.
+                guard folder == "/Applications", !item.hasPrefix("."), item != "Utilities" else { continue }
+                for inner in (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [] where inner.hasSuffix(".app") { add(path + "/" + inner) }
+            }
+        }
+        return out.sorted { ($0["name"] ?? "").localizedCaseInsensitiveCompare($1["name"] ?? "") == .orderedAscending }
+    }
+
+    /// The apps kept in the Dock, in order.
+    static func dock() -> [[String: String]] {
+        let value = CFPreferencesCopyValue("persistent-apps" as CFString, "com.apple.dock" as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        guard let tiles = value as? [[String: Any]] else { return [] }
+        var out = [["name": "Finder", "path": "/System/Library/CoreServices/Finder.app"]]
+        for tile in tiles {
+            guard let data = tile["tile-data"] as? [String: Any], let file = data["file-data"] as? [String: Any],
+                  let text = file["_CFURLString"] as? String else { continue }
+            let path = text.hasPrefix("file:") ? (URL(string: text)?.path ?? "") : text
+            guard FileManager.default.fileExists(atPath: path) else { continue }
+            out.append(["name": data["file-label"] as? String ?? "App", "path": path])
+        }
+        return out
+    }
+
+    static func pickFolder() -> [String: String]? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.message = "Choose a folder for the side panel"
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return ["name": FileManager.default.displayName(atPath: url.path), "path": url.path]
+    }
+}

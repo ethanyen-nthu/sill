@@ -1,0 +1,163 @@
+// Sill: make your Mac yours. Copyright (C) 2026 ethanyen-nthu and contributors. SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+
+/// Moves and resizes the window you are working in.
+@MainActor
+enum Tiler {
+    /// Zones as fractions of the usable screen: x, y (from the top), width, height.
+    static let zones: [String: (CGFloat, CGFloat, CGFloat, CGFloat)] = [
+        "left": (0, 0, 0.5, 1), "right": (0.5, 0, 0.5, 1),
+        "top": (0, 0, 1, 0.5), "bottom": (0, 0.5, 1, 0.5),
+        "topLeft": (0, 0, 0.5, 0.5), "topRight": (0.5, 0, 0.5, 0.5),
+        "bottomLeft": (0, 0.5, 0.5, 0.5), "bottomRight": (0.5, 0.5, 0.5, 0.5),
+        "leftThird": (0, 0, 1 / 3, 1), "middleThird": (1 / 3, 0, 1 / 3, 1), "rightThird": (2 / 3, 0, 1 / 3, 1),
+        "fill": (0, 0, 1, 1), "center": (0.15, 0.08, 0.7, 0.84),
+    ]
+
+    /// The last app in front that was not Sill, so the side panel acts on your work and not on itself.
+    static var lastApp: NSRunningApplication?
+
+    static var allowed: Bool { AXIsProcessTrusted() }
+
+    private static var asked = false
+
+    /// macOS ties this permission to one exact copy of the app. After an update the old entry still looks switched on
+    /// but no longer counts, so it is cleared first. Otherwise there would be nothing left to switch on.
+    static func askPermission() {
+        if !asked, let id = Bundle.main.bundleIdentifier {
+            asked = true
+            MacSettings.run("/usr/bin/tccutil", ["reset", "Accessibility", id])
+        }
+        App.shared.waitForPermission()
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+    }
+
+    static func place(_ zone: String) {
+        guard allowed else { askPermission(); return }
+        guard let window = focusedWindow(), let frame = frame(of: window) else { NSSound.beep(); return }
+        let screens = NSScreen.screens
+        guard let primary = screens.first else { return }
+        let top = primary.frame.maxY
+        // Accessibility measures from the top left of the first display, AppKit from the bottom left.
+        let middle = NSPoint(x: frame.midX, y: top - frame.midY)
+        let index = screens.firstIndex { $0.frame.contains(middle) } ?? 0
+        var screen = screens[index]
+        var part: (CGFloat, CGFloat, CGFloat, CGFloat)
+
+        if zone == "nextDisplay" {
+            guard screens.count > 1 else { NSSound.beep(); return }
+            let from = screen.visibleFrame
+            screen = screens[(index + 1) % screens.count]
+            part = ((frame.minX - from.minX) / from.width, (frame.minY - (top - from.maxY)) / from.height,
+                    min(1, frame.width / from.width), min(1, frame.height / from.height))
+            part.0 = min(max(part.0, 0), 1 - part.2)
+            part.1 = min(max(part.1, 0), 1 - part.3)
+        } else {
+            guard let found = zones[zone] else { return }
+            part = found
+        }
+
+        let area = screen.visibleFrame
+        let gap = CGFloat((Store.shared.state["windowGap"] as? NSNumber)?.doubleValue ?? 0)
+        // Half a gap on every side of the zone plus half around the screen gives even gaps everywhere.
+        let inner = area.insetBy(dx: gap / 2, dy: gap / 2)
+        let target = CGRect(x: inner.minX + part.0 * inner.width + gap / 2,
+                            y: (top - inner.maxY) + part.1 * inner.height + gap / 2,
+                            width: part.2 * inner.width - gap, height: part.3 * inner.height - gap)
+        move(window, to: target)
+    }
+
+    private static func focusedWindow() -> AXUIElement? {
+        guard let app = lastApp, !app.isTerminated else { return nil }
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        for name in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            var value: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
+               let value, CFGetTypeID(value) == AXUIElementGetTypeID() {
+                return (value as! AXUIElement)
+            }
+        }
+        return nil
+    }
+
+    private static func frame(of window: AXUIElement) -> CGRect? {
+        var place: CFTypeRef?
+        var extent: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &place) == .success,
+              AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &extent) == .success,
+              let place, let extent else { return nil }
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(place as! AXValue, .cgPoint, &point),
+              AXValueGetValue(extent as! AXValue, .cgSize, &size) else { return nil }
+        return CGRect(origin: point, size: size)
+    }
+
+    private static func move(_ window: AXUIElement, to rect: CGRect) {
+        var point = rect.origin
+        var size = rect.size
+        guard let place = AXValueCreate(.cgPoint, &point), let extent = AXValueCreate(.cgSize, &size) else { return }
+        // Size is set twice because an app may refuse a size that would not fit at its old position.
+        AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, extent)
+        AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, place)
+        AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, extent)
+    }
+}
+
+/// Shortcuts that work in every app. They need no permission.
+@MainActor
+enum Hotkeys {
+    private static var registered: [EventHotKeyRef] = []
+    private static var actions: [UInt32: () -> Void] = [:]
+    private static var installed = false
+
+    private static let tiles: [(String, Int)] = [
+        ("left", kVK_LeftArrow), ("right", kVK_RightArrow), ("top", kVK_UpArrow), ("bottom", kVK_DownArrow),
+        ("topLeft", kVK_ANSI_U), ("topRight", kVK_ANSI_I), ("bottomLeft", kVK_ANSI_J), ("bottomRight", kVK_ANSI_K),
+        ("leftThird", kVK_ANSI_D), ("middleThird", kVK_ANSI_F), ("rightThird", kVK_ANSI_G),
+        ("fill", kVK_Return), ("center", kVK_ANSI_C), ("nextDisplay", kVK_ANSI_N),
+    ]
+
+    static func reload(panel: @escaping () -> Void) {
+        install()
+        for ref in registered { UnregisterEventHotKey(ref) }
+        registered = []
+        actions = [:]
+        let state = Store.shared.state
+        if state["panelKey"] as? Bool ?? true { add(kVK_Space, optionKey, panel) }
+        if state["windowKeys"] as? Bool ?? true {
+            var modifiers = controlKey | optionKey
+            if state["windowModifier"] as? String == "ctrl-opt-cmd" { modifiers |= cmdKey }
+            for (zone, key) in tiles { add(key, modifiers) { Tiler.place(zone) } }
+        }
+    }
+
+    private static func add(_ key: Int, _ modifiers: Int, _ action: @escaping () -> Void) {
+        let id = UInt32(actions.count + 1)
+        var ref: EventHotKeyRef?
+        let hotKeyID = EventHotKeyID(signature: OSType(0x53494C4C), id: id)
+        let status = RegisterEventHotKey(UInt32(key), UInt32(modifiers), hotKeyID, GetApplicationEventTarget(), 0, &ref)
+        guard status == noErr, let ref else { return }
+        registered.append(ref)
+        actions[id] = action
+    }
+
+    static func fire(_ id: UInt32) { actions[id]?() }
+
+    private static func install() {
+        guard !installed else { return }
+        installed = true
+        var kind = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var id = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                              nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+            let number = id.id
+            DispatchQueue.main.async { Hotkeys.fire(number) }
+            return noErr
+        }, 1, &kind, nil, nil)
+    }
+}

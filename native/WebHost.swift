@@ -1,0 +1,94 @@
+// Sill: make your Mac yours. Copyright (C) 2026 ethanyen-nthu and contributors. SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
+import WebKit
+
+/// Lets the first click on a gadget count, even when another app is in front.
+final class ClickThroughWebView: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// One of Sill's own bundled pages, and the messages between it and the app.
+@MainActor
+final class WebHost: NSObject, WKScriptMessageHandler {
+    let view: ClickThroughWebView
+    let id: String
+    weak var window: NSWindow?
+    /// Holds the page, with real Mac glass behind it when the page asks for it.
+    let holder: NSView
+    private let glass = NSVisualEffectView()
+
+    init(page: String, id: String, clear: Bool) {
+        self.id = id
+        let configuration = WKWebViewConfiguration()
+        let script = WKUserScript(source: "window.SILL_ID = \(jsonString(id));", injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        configuration.userContentController.addUserScript(script)
+        view = ClickThroughWebView(frame: NSRect(x: 0, y: 0, width: 300, height: 200), configuration: configuration)
+        holder = NSView(frame: view.frame)
+        super.init()
+        view.autoresizingMask = [.width, .height]
+        glass.blendingMode = .behindWindow
+        glass.state = .active
+        glass.isHidden = true
+        glass.autoresizingMask = [.width, .height]
+        glass.frame = holder.bounds.insetBy(dx: 14, dy: 14)
+        holder.addSubview(glass)
+        holder.addSubview(view)
+        configuration.userContentController.add(self, name: "sill")
+        if clear {
+            view.setValue(false, forKey: "drawsBackground")
+            view.underPageBackgroundColor = .clear
+            // macOS counts windows at desktop level as covered, and WebKit then stops drawing them.
+            if view.responds(to: Selector(("_setWindowOcclusionDetectionEnabled:"))) {
+                view.setValue(false, forKey: "windowOcclusionDetectionEnabled")
+            }
+        }
+        view.allowsMagnification = false
+        view.allowsBackForwardNavigationGestures = false
+        if let folder = Bundle.main.resourceURL?.appendingPathComponent("ui", isDirectory: true) {
+            view.loadFileURL(folder.appendingPathComponent(page), allowingReadAccessTo: folder)
+        }
+    }
+
+    func setGlass(_ on: Bool, dark: Bool, radius: CGFloat) {
+        glass.isHidden = !on
+        guard on else { return }
+        glass.material = dark ? .hudWindow : .popover
+        glass.appearance = NSAppearance(named: dark ? .vibrantDark : .vibrantLight)
+        let corner = max(1, radius), side = corner * 2 + 1
+        let mask = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.set()
+            NSBezierPath(roundedRect: rect, xRadius: corner, yRadius: corner).fill()
+            return true
+        }
+        mask.capInsets = NSEdgeInsets(top: corner, left: corner, bottom: corner, right: corner)
+        mask.resizingMode = .stretch
+        glass.maskImage = mask
+    }
+
+    func close() {
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "sill")
+        window?.orderOut(nil)
+        window?.close()
+        window = nil
+    }
+
+    func send(_ event: String, _ payload: Any) {
+        view.evaluateJavaScript("window.Sill && Sill.receive(\(jsonString(event)), \(jsonString(payload)))", completionHandler: nil)
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], let command = body["cmd"] as? String,
+              let ticket = body["ticket"] as? NSNumber else { return }
+        let arguments = body["args"] as? [String: Any] ?? [:]
+        do {
+            let result = try Commands.run(command, arguments, from: self)
+            answer(ticket, ok: true, result ?? NSNull())
+        } catch {
+            answer(ticket, ok: false, error.localizedDescription)
+        }
+    }
+
+    private func answer(_ ticket: NSNumber, ok: Bool, _ value: Any) {
+        view.evaluateJavaScript("Sill.answer(\(ticket.intValue), \(ok), \(jsonString(value)))", completionHandler: nil)
+    }
+}

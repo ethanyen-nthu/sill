@@ -1,0 +1,389 @@
+// Copyright (C) 2026 ethanyen-nthu and contributors. SPDX-License-Identifier: GPL-3.0-or-later
+// The main window: a small live copy of the desktop, with the controls around it.
+(async () => {
+  await Sill.start();
+  const S = Sill.state;
+  const SECTIONS = { looks: 'Looks', background: 'Background', gadgets: 'Gadgets', folders: 'Folder Colors', daynight: 'Day & Night', panel: 'Side Panel', windows: 'Windows', dock: 'Dock & Finder', restore: 'Restore Mac' };
+  let section = 'looks', lookId = S.look || 'sea', chosen = 'clock', zone = 'left', places = null, busy = false;
+  const include = { background: true, layout: true, mac: true };
+  let draft = copy(S.background || LOOKS.sea.background);
+  if (await Backgrounds.setPhoto(await Sill.call('photo'))) { /* An earlier picture is ready to use again. */ }
+
+  // The desktop reads these from the saved file, so the starting layout has to be in it.
+  if (!Sill.saved.positions) Sill.patch({ positions: S.positions, gadgets: S.gadgets, style: S.style });
+  let mine = null;
+  if (!S.background && await Backgrounds.setPhoto(await Sill.call('currentPicture').catch(() => null), true)) mine = { kind: 'desktop', colors: Backgrounds.photoColors(true), seed: 1, dim: 0, blur: 0, grain: 0 };
+
+  // Looks that came with the app as files, checked the same way as any shared look.
+  const extra = Object.fromEntries(Sill.shared.flatMap(text => { try { const l = LookFile.clean(JSON.parse(text)); return [[`file-${l.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, l]]; } catch { return []; } }));
+  if (S.gadgets.photo.on) await Gadgets.loadFrame().catch(() => {});
+  const allLooks = () => ({ ...LOOKS, ...extra, ...Object.fromEntries(S.myLooks.map(l => [l.id, l])) });
+  const currentLook = () => allLooks()[lookId] || LOOKS.sea;
+  const parts = l => { const p = l.layout || layoutOf(l); return { gadgets: { ...copy(DEFAULTS.gadgets), ...p.gadgets }, positions: { ...copy(DEFAULTS.positions), ...p.positions } }; };
+
+  // ---- Small building blocks ----
+  const row = (label, control, note = '') => `<label class="row"><span>${label}${note ? `<small>${note}</small>` : ''}</span>${control}</label>`;
+  const toggle = (id, label, on, note = '') => row(label, `<input type="checkbox" class="switch" data-set="${id}"${on ? ' checked' : ''}>`, note);
+  const slider = (id, label, value, min, max, step, show) => `<label class="row slide"><span>${label}</span><input type="range" data-set="${id}" min="${min}" max="${max}" step="${step}" value="${value}" style="--fill:${(value - min) / (max - min)}"><output>${show(value)}</output></label>`;
+  const choice = (id, label, value, options) => `<div class="row choice" role="group" aria-label="${label}"><span class="legend">${label}</span><div>${options.map(([v, text, css = '']) => `<label${css ? ` style="${css}"` : ''}><input type="radio" name="${id}" data-set="${id}" value="${v}"${String(v) === String(value) ? ' checked' : ''}><span>${text}</span></label>`).join('')}</div></div>`;
+  const group = (...rows) => `<div class="group">${rows.join('')}</div>`;
+  const percent = v => `${Math.round(v * 100)}%`;
+  let toastTimer;
+  function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 4200); }
+  const attempt = async run => { try { return await run(); } catch (e) { toast(e.message); } };
+
+  // ---- The small desktop ----
+  function view() {
+    if (section === 'looks') { const l = currentLook(), p = parts(l); return { background: l.background, style: l.style, gadgets: p.gadgets, positions: p.positions, clock: { ...S.clock, kind: l.clock } }; }
+    return { background: section === 'background' ? draft : S.background || mine || draft, style: S.style, gadgets: S.gadgets, positions: S.positions, clock: S.clock };
+  }
+  const chosenLook = part => allLooks()[S.dayNight[part]] || LOOKS[part === 'day' ? 'dunes' : 'sea'];
+  function paintStage(paper, bg, bar) {
+    if (section !== 'daynight') { Backgrounds.paint(paper, bg, 1, bar); return; }
+    const night = document.createElement('canvas'); night.width = paper.width; night.height = paper.height;
+    Backgrounds.paint(paper, chosenLook('day').background); Backgrounds.paint(night, chosenLook('night').background);
+    const c = paper.getContext('2d'), w = paper.width, h = paper.height, lean = h * .16;
+    c.save(); c.beginPath(); c.moveTo(w / 2 + lean, 0); c.lineTo(w, 0); c.lineTo(w, h); c.lineTo(w / 2 - lean, h); c.closePath(); c.clip(); c.drawImage(night, 0, 0); c.restore();
+  }
+  let painted = '', shownKind = '', ambientTimer;
+  // The room around the small display takes its light from the background.
+  function ambient() {
+    const c = document.createElement('canvas'); c.width = 32; c.height = 20; const x = c.getContext('2d'); x.drawImage($('#paper'), 0, 0, 32, 20);
+    const layers = $$('#ambient i'), next = layers.find(l => !l.classList.contains('on')) || layers[0]; next.style.backgroundImage = `url(${c.toDataURL()})`;
+    layers.forEach(l => l.classList.toggle('on', l === next));
+  }
+  function stage() {
+    const showFolder = section === 'folders'; $('#stage').hidden = showFolder; $('#folder').hidden = !showFolder;
+    if (showFolder) { drawFolder(); return; }
+    const screen = Sill.screens[0] || { width: 1512, height: 982 }, area = $('#stageArea').getBoundingClientRect(), box = $('#stage');
+    const scale = Math.min((area.width - 64) / screen.width, (area.height - 40) / screen.height);
+    const w = Math.round(screen.width * scale), h = Math.round(screen.height * scale), v = view(), paper = $('#paper');
+    box.style.width = `${w}px`; box.style.height = `${h}px`;
+    const key = JSON.stringify([w, h, v.background, Backgrounds.hasPhoto(), section === 'daynight' && [chosenLook('day').background, chosenLook('night').background]]);
+    if (key !== painted) {
+      const kind = v.background.kind + v.background.colors + v.background.seed, old = $('#old');
+      if (painted && kind !== shownKind && paper.width) { old.width = paper.width; old.height = paper.height; old.getContext('2d').drawImage(paper, 0, 0); old.getAnimations().forEach(a => a.cancel()); old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 420, easing: 'ease-out' }); }
+      shownKind = kind; clearTimeout(ambientTimer); ambientTimer = setTimeout(ambient, 40); painted = key; const d = window.devicePixelRatio || 1; paper.width = w * d; paper.height = h * d; paintStage(paper, v.background, 30 * scale * d); }
+
+    const desk = $('#onDesk'), mac = Sill.mac, dockAt = mac.dockPosition || 'bottom', dockWide = mac.dockHide ? 0 : (mac.dockSize || 48) + 22;
+    desk.style.cssText = `width:${screen.width}px;height:${screen.height}px;transform:scale(${scale})`;
+    const free = { left: dockAt === 'left' ? dockWide : 0, right: dockAt === 'right' ? dockWide : 0, bottom: dockAt === 'bottom' ? dockWide : 0, top: 30 };
+    const room = { w: screen.width - free.left - free.right, h: screen.height - free.top - free.bottom };
+    $$('.mini', desk).forEach(m => { if (!v.gadgets[m.dataset.id]?.on) m.remove(); });
+    const shown = { ...S, ...v };
+    for (const id of Object.keys(GADGETS)) {
+      if (!v.gadgets[id].on) continue;
+      let m = $(`.mini[data-id=${id}]`, desk);
+      if (!m) { m = document.createElement('div'); m.className = 'mini'; m.dataset.id = id; m.innerHTML = `<section class="gadget g-${id}" inert></section>`; desk.append(m); }
+      m.classList.toggle('chosen', section === 'gadgets' && chosen === id);
+      const g = m.firstChild; applyTheme(g, v.style, v.background, v.gadgets[id].bare); g.style.zoom = v.gadgets[id].size || 1; Gadgets.render(id, g, shown);
+      if (m.dataset.held) continue;
+      const p = v.positions[id];
+      m.style.left = `${free.left + p.x * Math.max(0, room.w - m.offsetWidth)}px`; m.style.top = `${free.top + p.y * Math.max(0, room.h - m.offsetHeight)}px`;
+    }
+    let extra = $('.extras', desk); if (!extra) { extra = document.createElement('div'); extra.className = 'extras'; desk.append(extra); }
+    const size = mac.dockSize || 48, tiles = Sill.dock.map(a => `<i data-icon="${esc(a.path)}"></i>`).join(''), now = new Date();
+    let html = `<div class="mini-bar"><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span><span>Help</span><time>${now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}&ensp;${now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</time></div><div class="mini-dock at-${dockAt}${mac.dockHide || !tiles ? ' hidden' : ''}" style="--size:${size}px">${tiles}</div>`;
+    if (section === 'windows') {
+      const gap = S.windowGap, z = ZONES[zone], next = zone === 'nextDisplay', x = z[1], y = z[2], ww = next ? .6 : z[3], hh = next ? .7 : z[4];
+      const iw = room.w - gap, ih = room.h - gap;
+      html += `<div class="mini-window" style="left:${free.left + gap + x * iw}px;top:${free.top + gap + y * ih}px;width:${ww * iw - gap}px;height:${hh * ih - gap}px"><b><i></i><i></i><i></i></b></div>`;
+    }
+    if (section === 'panel') html += `<div class="mini-panel on-${S.panelSide}" style="top:${free.top + 12}px;bottom:${free.bottom + 12}px;${S.panelSide}:${free[S.panelSide] + 12}px"><aside class="panel" inert></aside></div>`;
+    if (extra._html !== html) { extra._html = html; extra.innerHTML = html; dockIcons(extra); }
+    const p = $('.panel', extra); if (p) Panel.render(p);
+    desk.classList.toggle('arranging', section === 'gadgets');
+    return { scale, free, room };
+  }
+
+  const dockPictures = new Map();
+  async function dockIcons(root) {
+    for (const spot of $$('.mini-dock i', root)) {
+      const path = spot.dataset.icon;
+      if (!dockPictures.has(path)) dockPictures.set(path, await Sill.call('icon', { path }).catch(() => null));
+      if (dockPictures.get(path)) spot.style.backgroundImage = `url(${dockPictures.get(path)})`;
+    }
+  }
+
+  // ---- Folder colors ----
+  const FOLDERS = ['#e07b6a', '#e8a15c', '#e6c565', '#8fb573', '#5fa39b', '#6f9fc8', '#8a86c9', '#c58ab5', '#e9b7b3', '#d9cbb4', '#8d8f96', '#3a3d45'];
+  const folder = { color: FOLDERS[4], mark: '' }; let folderBase = null;
+  async function loadFolder() {
+    const image = new Image(); image.src = await Sill.call('folderIcon'); await image.decode(); folderBase = image;
+  }
+  // Keeps the shading of the Mac's own folder and swaps its color.
+  function tint(canvas, color, mark) {
+    const c = canvas.getContext('2d', { willReadFrequently: true }), size = canvas.width; c.clearRect(0, 0, size, size); if (!folderBase) return;
+    c.drawImage(folderBase, 0, 0, size, size);
+    const image = c.getImageData(0, 0, size, size), d = image.data, to = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16)); let sum = 0, count = 0;
+    const light = i => .2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2];
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { sum += light(i); count++; }
+    const middle = sum / Math.max(1, count);
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { const t = light(i) / middle; for (let q = 0; q < 3; q++) d[i + q] = t < 1 ? to[q] * (.25 + .75 * t) : to[q] + (255 - to[q]) * Math.min(1, (t - 1) * 1.1); }
+    c.putImageData(image, 0, 0);
+    if (mark) { c.font = `600 ${size * .3}px ui-rounded, -apple-system, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = Backgrounds.light(color) > .45 ? 'rgba(0,0,0,.42)' : 'rgba(255,255,255,.7)'; c.fillText(mark, size / 2, size * .57); }
+  }
+  async function drawFolder() { if (!folderBase) { await attempt(loadFolder); thumbs.clear(); strip(); } tint($('#folder'), folder.color, folder.mark); }
+
+  // Drag gadgets on the small desktop.
+  let held = null;
+  $('#onDesk').addEventListener('pointerdown', e => {
+    const m = e.target.closest('.mini'); if (!m || section !== 'gadgets') return;
+    if (chosen !== m.dataset.id) { chosen = m.dataset.id; controls(); }
+    const g = stage(); held = { m, g, x: e.clientX, y: e.clientY, left: m.offsetLeft, top: m.offsetTop }; m.dataset.held = 1; m.setPointerCapture(e.pointerId);
+  });
+  $('#onDesk').addEventListener('pointermove', e => {
+    if (!held) return; const { m, g } = held;
+    const left = Math.min(Math.max(held.left + (e.clientX - held.x) / g.scale, g.free.left), g.free.left + g.room.w - m.offsetWidth);
+    const top = Math.min(Math.max(held.top + (e.clientY - held.y) / g.scale, g.free.top), g.free.top + g.room.h - m.offsetHeight);
+    m.style.left = `${left}px`; m.style.top = `${top}px`;
+  });
+  const letGo = () => {
+    if (!held) return; const { m, g } = held; held = null; delete m.dataset.held;
+    const x = (m.offsetLeft - g.free.left) / Math.max(1, g.room.w - m.offsetWidth), y = (m.offsetTop - g.free.top) / Math.max(1, g.room.h - m.offsetHeight);
+    Sill.patch({ positions: { ...S.positions, [m.dataset.id]: { x, y } } });
+  };
+  $('#onDesk').addEventListener('pointerup', letGo); $('#onDesk').addEventListener('pointercancel', letGo);
+
+  // ---- The strip under the desktop ----
+  const thumbs = new Map();
+  function thumb(bg) {
+    const key = JSON.stringify([bg, Backgrounds.hasPhoto()]);
+    if (!thumbs.has(key)) { const c = document.createElement('canvas'); c.width = 296; c.height = 186; Backgrounds.paint(c, bg, 2); thumbs.set(key, c.toDataURL('image/jpeg', .88)); }
+    return thumbs.get(key);
+  }
+  const card = (attr, name, picture, on) => `<button class="card" ${attr} aria-pressed="${on}"><img src="${picture}" alt=""><span>${esc(name)}</span></button>`;
+  function strip() {
+    const box = $('#strip'); let html = '';
+    if (section === 'looks') html = Object.entries(allLooks()).map(([id, l]) => card(`data-look="${esc(id)}"`, l.name, thumb(l.background), id === lookId)).join('');
+    if (section === 'background') html = Object.entries(Backgrounds.kinds).map(([id, k]) => id === 'photo' && !Backgrounds.hasPhoto()
+      ? `<button class="card empty" data-photo><span class="slot">${icon('image', 24)}</span><span>Your Picture</span></button>`
+      : card(`data-kind="${id}"`, k.name, thumb(id === draft.kind ? draft : { kind: id, colors: k.palettes[0], seed: k.seed, blur: 0, dim: 0, grain: 0 }), id === draft.kind)).join('');
+    if (section === 'gadgets') html = Object.entries(GADGETS).map(([id, g]) => `<div class="pick${id === chosen ? ' chosen' : ''}"><button data-gadget="${id}" aria-pressed="${id === chosen}">${icon(id, 22)}<span>${g.name}</span></button><input type="checkbox" class="switch" data-set="on:${id}" aria-label="Show ${g.name}"${S.gadgets[id].on ? ' checked' : ''}></div>`).join('');
+    if (section === 'folders') html = FOLDERS.map(c => { const key = `folder${c}${!!folderBase}`; if (!thumbs.has(key)) { const t = document.createElement('canvas'); t.width = t.height = 128; tint(t, c, ''); thumbs.set(key, t.toDataURL()); } return `<button class="tinted" data-folder-color="${c}" aria-label="Folder color ${c}" aria-pressed="${c === folder.color}"><img src="${thumbs.get(key)}" alt=""></button>`; }).join('');
+    if (section === 'windows') { const mod = S.windowModifier === 'ctrl-opt-cmd' ? '⌃⌥⌘' : '⌃⌥'; html = Object.entries(ZONES).map(([id, z]) => `<button class="zone" data-zone="${id}" aria-pressed="${id === zone}">${zoneIcon(id)}<span>${z[0]}</span><kbd>${mod}${z[5]}</kbd></button>`).join(''); }
+    box.className = `strip strip-${section}`; box.hidden = !html;
+    if (box._html !== html) { const x = box.scrollLeft; box._html = html; box.innerHTML = html; box.scrollLeft = x; }
+  }
+
+  // ---- The controls on the right ----
+  const styleControls = () => {
+    const swatches = [...new Set([S.style.accent, ...Object.values(LOOKS).map(l => l.style.accent)])].slice(0, 6);
+    return group(choice('style.face', 'Lettering', S.style.face, Object.entries(FACES).map(([id, f]) => [id, '12', `font-family:${f.css};font-weight:${f.weight}`])),
+      choice('style.card', 'Material', S.style.card, [['glass', 'Glass'], ['solid', 'Solid']]), choice('style.tone', 'Shade', S.style.tone, [['light', 'Light'], ['dark', 'Dark']]),
+      `<div class="row colors stacked" role="group" aria-label="Highlight"><span class="legend">Highlight</span><div>${swatches.map(c => `<button class="dot" data-accent="${c}" style="--c:${c}" aria-label="Highlight ${c}" aria-pressed="${c === S.style.accent}"></button>`).join('')}<input type="color" data-set="style.accent" value="${S.style.accent}" aria-label="Any other color"></div></div>`,
+      slider('style.radius', 'Corners', S.style.radius ?? 24, 0, 36, 2, v => `${v}`));
+  };
+  const cityList = () => places ? places.length ? `<ul class="places">${places.map((p, i) => `<li><button data-place="${i}">${esc(p.name)}<small>${esc(p.region)}</small></button></li>`).join('')}</ul>` : '<p class="row">No city by that name</p>' : '';
+  const gadgetControls = {
+    clock: () => [choice('clock.kind', 'Face', S.clock.kind, [['digital', 'Digits'], ['analog', 'Hands'], ['words', 'Words']]), S.clock.kind === 'digital' ? toggle('clock.day24', '24-Hour Time', S.clock.day24) : ''],
+    calendar: () => [toggle('clock.monday', 'Start Week on Monday', S.clock.monday)],
+    photo: () => [`<div class="row"><span>Picture</span><button class="plain" data-frame>Choose…</button></div>`],
+    world: () => [...S.world.map((c, i) => `<div class="row"><span>${esc(c.name)}</span><button class="plain" data-drop-city="${i}" aria-label="Remove ${esc(c.name)}">Remove</button></div>`), S.world.length < 5 ? `<form id="placeForm" class="row find"><label for="place">Add</label><div><input id="place" type="text" placeholder="City" autocomplete="off" spellcheck="false"><button class="plain">Find</button></div></form>` : '', cityList()],
+    countdown: () => [row('Until', `<input type="text" class="field" data-set="countdown.name" maxlength="30" value="${esc(S.countdown.name)}" placeholder="New Year">`), row('Date', `<input type="date" class="field" data-set="countdown.date" value="${esc(S.countdown.date)}">`)],
+    weather: () => [`<form id="placeForm" class="row find"><label for="place">City</label><div><input id="place" type="text" value="${esc(S.weather.place?.name || '')}" placeholder="Taipei" autocomplete="off" spellcheck="false"><button class="plain">Find</button></div></form>`, cityList(), choice('weather.unit', 'Degrees', S.weather.unit, [['c', '°C'], ['f', '°F']])],
+  };
+  const ACCENTS = [[99, 'Multicolor', 'conic-gradient(#e0443e,#f0892f,#f3c13a,#62ba46,#2f7de1,#9a4da0,#e0443e)'], [4, 'Blue', '#2f7de1'], [5, 'Purple', '#9a4da0'], [6, 'Pink', '#e55c9c'], [0, 'Red', '#e0443e'], [1, 'Orange', '#f0892f'], [2, 'Yellow', '#f3c13a'], [3, 'Green', '#62ba46'], [-1, 'Graphite', '#8c8c8c']];
+
+  const action = (attr, text, off = false) => `<footer><button class="main" ${attr}${off ? ' disabled' : ''}>${text}</button></footer>`;
+  const inspect = {
+    looks() {
+      const l = currentLook();
+      return `<h1>${esc(l.name)}</h1>${group(toggle('inc.background', 'Background', include.background), toggle('inc.layout', 'Gadgets', include.layout), toggle('inc.mac', `${l.mac.dark ? 'Dark' : 'Light'} Mode & Accent`, include.mac))}
+        <form id="saveForm" class="group"><div class="row find"><div><input id="lookName" type="text" maxlength="28" placeholder="Save current setup as…" aria-label="Name for a new look" autocomplete="off"><button class="plain">Save</button></div></div></form>${group(`<div class="row"><span>Share</span><span class="pair"><button class="plain" data-export>${icon('share', 15)}Export…</button><button class="plain" data-import>${icon('down', 15)}Import…</button></span></div>`)}${l.author && !l.id ? '' : l.author ? `<p class="note">By ${esc(l.author)}</p>` : ''}${l.id ? '<button class="link" data-forget>Delete This Look</button>' : ''}
+        ${action('data-use', busy ? 'Applying…' : 'Apply Look', busy)}`;
+    },
+    background() {
+      const kind = Backgrounds.kinds[draft.kind], isPhoto = draft.kind === 'photo';
+      return `<h1>${kind.name}</h1>${isPhoto ? '<button class="plain wide" data-photo>Choose Another Picture…</button>' : `
+        <div class="palettes" role="group" aria-label="Color sets">${kind.palettes.map((p, i) => `<button data-palette="${i}" aria-label="Color set ${i + 1}" aria-pressed="${p.join() === draft.colors.join()}">${p.map(c => `<i style="background:${c}"></i>`).join('')}</button>`).join('')}</div>
+        ${group(`<div class="row mixer stacked" role="group" aria-label="Colors"><span class="legend">Colors</span><div>${draft.colors.map((c, i) => `<input type="color" data-color="${i}" value="${c}" aria-label="Color ${i + 1}">`).join('')}</div></div>`, `<div class="row"><span>Composition</span><button class="plain" data-shuffle>${icon('shuffle', 15)}New Variation</button></div>`)}`}
+        ${group(slider('bg.dim', 'Darken', draft.dim, 0, 1, .02, percent), slider('bg.blur', 'Blur', draft.blur, 0, 1, .02, percent), slider('bg.grain', 'Grain', draft.grain, 0, 1, .02, percent))}
+        ${group(toggle('bg.bar', 'Black Menu Bar', !!draft.bar, 'Hides the notch'), toggle('everySpace', 'Show on All Spaces', S.everySpace))}
+        ${action('data-setbg', busy ? 'Setting…' : 'Set Background', busy)}`;
+    },
+    gadgets() {
+      const g = S.gadgets[chosen];
+      return `<h1>${GADGETS[chosen].name}</h1>${group(toggle(`on:${chosen}`, 'Show on Desktop', g.on), slider('size', 'Size', g.size, .7, 1.8, .05, percent), toggle(`card:${chosen}`, 'Background', !g.bare), ...(gadgetControls[chosen]?.() || []))}
+        <h2>All Gadgets</h2>${styleControls()}${chosen === 'weather' ? '<p class="note">Forecasts by Open-Meteo</p>' : ''}`;
+    },
+    folders() {
+      return `<h1>Folder Colors</h1>${group(`<div class="row"><span>Color</span><input type="color" data-folder-pick value="${folder.color}" aria-label="Folder color"></div>`, row('Symbol', `<input type="text" class="field short" data-folder-mark maxlength="4" value="${esc(folder.mark)}" placeholder="None">`, 'A letter or an emoji'))}
+        <button class="plain wide" data-folder-reset>Restore Original Icons…</button>${action('data-folder-apply', 'Choose Folders…')}`;
+    },
+    daynight() {
+      const d = S.dayNight, options = part => `<select class="field" data-set="dayNight.${part}" aria-label="Look for the ${part}">${Object.entries(allLooks()).map(([id, l]) => `<option value="${esc(id)}"${id === d[part] ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select>`;
+      const time = (id, label) => row(label, `<input type="time" class="field" data-set="dayNight.${id}" value="${esc(d[id])}">`);
+      return `<h1>Day & Night</h1><p class="lead">Changes the background, gadget colors and light or dark mode at the times you choose.</p>${group(row('Day', options('day')), time('dayAt', 'Starts at'))}${group(row('Night', options('night')), time('nightAt', 'Starts at'))}
+        ${d.on ? '<button class="link" data-daynight-off>Turn Off</button>' : ''}${action('data-daynight', busy ? 'Preparing…' : d.on ? 'Update' : 'Turn On', busy)}`;
+    },
+    panel() {
+      return `<h1>Side Panel</h1>${group(choice('panelSide', 'Edge', S.panelSide, [['left', 'Left'], ['right', 'Right']]), toggle('panelEdge', 'Open at Screen Edge', S.panelEdge, 'Rest the pointer on the edge'), toggle('panelKey', 'Open with <kbd>⌥ Space</kbd>', S.panelKey))}`;
+    },
+    windows() {
+      return `<h1>Windows</h1>${Sill.mac.windowsAllowed ? '' : `<div class="ask"><p>macOS needs your permission before Sill can move windows. Click Allow, then turn on Sill in the list. After an update, macOS asks again.</p><button class="plain" data-allow>Allow…</button></div>`}
+        ${group(toggle('windowKeys', 'Shortcuts', S.windowKeys), choice('windowModifier', 'Keys', S.windowModifier, [['ctrl-opt', '⌃⌥'], ['ctrl-opt-cmd', '⌃⌥⌘']]), slider('windowGap', 'Gaps', S.windowGap, 0, 40, 2, v => `${v}`))}`;
+    },
+    dock() {
+      const m = Sill.mac;
+      return `<h1>Dock & Finder</h1>${group(choice('mac.dockPosition', 'Position', m.dockPosition, [['left', 'Left'], ['bottom', 'Bottom'], ['right', 'Right']]), slider('mac.dockSize', 'Size', m.dockSize, 24, 96, 2, v => `${v}`), toggle('mac.dockHide', 'Hide Automatically', m.dockHide), toggle('mac.dockFast', 'Reveal Without Delay', m.dockFast), toggle('mac.dockMagnify', 'Magnification', m.dockMagnify), toggle('mac.dockRecents', 'Recent Apps', m.dockRecents))}
+        <h2>Appearance</h2>${group(toggle('mac.dark', 'Dark Mode', m.dark), `<div class="row colors stacked" role="group" aria-label="Accent"><span class="legend">Accent</span><div>${ACCENTS.map(([v, name, css]) => `<button class="dot" data-macaccent="${v}" style="--c:${css}" aria-label="${name}" title="${name}" aria-pressed="${v === m.accent}"></button>`).join('')}</div></div>`)}<p class="note">Open apps show a new accent after you reopen them.</p>
+        <h2>Finder</h2>${group(toggle('mac.desktopIcons', 'Files on Desktop', m.desktopIcons), toggle('mac.pathBar', 'Path Bar', m.pathBar), toggle('mac.statusBar', 'Status Bar', m.statusBar), toggle('mac.foldersFirst', 'Folders on Top', m.foldersFirst), toggle('mac.extensions', 'File Extensions', m.extensions), toggle('mac.hiddenFiles', 'Hidden Files', m.hiddenFiles))}
+        <h2>Sill</h2>${group(toggle('login', 'Open at Login', m.loginItem))}`;
+    },
+    restore() {
+      return `<h1>Restore Mac</h1><p class="lead">Returns the Dock, Finder, colors and background to how they were before Sill, and hides the gadgets. Notes, to-dos and saved looks stay.</p>${action('data-restore', Sill.mac.canRestore ? 'Restore Mac' : 'Nothing to Restore', !Sill.mac.canRestore)}`;
+    },
+  };
+  function controls() {
+    const box = $('#inspector'), html = inspect[section](), active = document.activeElement, key = active?.dataset?.set, value = active?.value, typing = active?.matches?.('input[type=text]') && box.contains(active);
+    if (box._html === html || typing) return;
+    const top = box.scrollTop; box._html = html; box.innerHTML = html; box.scrollTop = top;
+    // Keep the keyboard where it was after a redraw.
+    if (key) $$('[data-set]', box).find(e => e.dataset.set === key && (e.type !== 'radio' || e.value === value))?.focus({ preventScroll: true });
+  }
+  function nav() {
+    $('#nav').innerHTML = Object.entries(SECTIONS).map(([id, name]) => `<button data-section="${id}"${id === section ? ' aria-current="page"' : ''}>${icon(id)}<span>${name}</span></button>`).join('');
+  }
+  function all() { strip(); stage(); controls(); }
+
+  // ---- Doing things ----
+  async function drawImages(bg) {
+    const images = [];
+    for (const s of Sill.screens) {
+      const c = document.createElement('canvas'); c.width = Math.round(s.width * s.scale); c.height = Math.round(s.height * s.scale);
+      Backgrounds.paint(c, bg, 2, (s.menuBar || 0) * s.scale);
+      images.push({ screen: s.id, data: c.toDataURL('image/jpeg', .94).split(',')[1] });
+      c.width = c.height = 1;
+    }
+    return images;
+  }
+  async function sendBackground(bg) {
+    await Sill.call('setBackground', { images: await drawImages(bg) });
+    draft = copy(bg); if (JSON.stringify(S.background) !== JSON.stringify(bg)) Sill.patch({ background: copy(bg) });
+  }
+  async function working(run) {
+    if (busy) return; busy = true; controls(); await new Promise(r => setTimeout(r, 30));
+    await attempt(run); busy = false; all();
+  }
+  async function useLook() {
+    const l = copy(currentLook()), p = parts(l);
+    if (include.background) await sendBackground(l.background);
+    const changes = { look: lookId, style: l.style, gadgetsHidden: false };
+    if (include.layout) Object.assign(changes, { gadgets: p.gadgets, positions: p.positions, clock: { ...S.clock, kind: l.clock } });
+    await Sill.patch(changes);
+    if (include.mac) await Sill.call('mac', { changes: l.mac });
+  }
+
+  async function startDayNight() {
+    const phase = async part => { const l = copy(chosenLook(part)); return { images: await drawImages(l.background), look: S.dayNight[part], background: l.background, style: l.style, mac: l.mac }; };
+    const { dayAt, nightAt } = S.dayNight; if (!dayAt || !nightAt || dayAt === nightAt) throw new Error('Choose two different times');
+    await Sill.call('dayNight', { on: true, dayAt, nightAt, day: await phase('day'), night: await phase('night') });
+    Sill.patch({ dayNight: { ...S.dayNight, on: true } });
+  }
+
+  let macTimer;
+  function set(id, raw, final) {
+    const [a, b] = id.split('.'), text = a === 'countdown' || a === 'dayNight', number = !text && typeof raw === 'string' && raw !== '' && !isNaN(raw) ? +raw : raw;
+    if (id.startsWith('on:')) { const g = id.slice(3); chosen = g; Sill.patch({ gadgets: { ...S.gadgets, [g]: { ...S.gadgets[g], on: raw } }, ...(raw ? { gadgetsHidden: false } : {}) }); return; }
+    if (id.startsWith('card:')) { const g = id.slice(5); Sill.patch({ gadgets: { ...S.gadgets, [g]: { ...S.gadgets[g], bare: !raw } } }); return; }
+    if (id === 'size') { const next = { ...S.gadgets, [chosen]: { ...S.gadgets[chosen], size: number } }; if (final) Sill.patch({ gadgets: next }); else { S.gadgets = next; stage(); } return; }
+    if (a === 'inc') { include[b] = raw; return; }
+    if (a === 'bg') { draft[b] = number; stage(); if (final) strip(); return; }
+    if (a === 'mac') { Sill.mac[b] = number; stage(); if (final) { clearTimeout(macTimer); attempt(() => Sill.call('mac', { changes: { [b]: number } })); } return; }
+    if (id === 'login') { attempt(() => Sill.call('loginItem', { on: raw })).then(() => controls()); return; }
+    const change = b ? { [a]: { ...S[a], [b]: number } } : { [a]: number };
+    if (final) { Sill.patch(change); if (id === 'weather.unit') weather(); } else { Object.assign(S, change); stage(); }
+  }
+  // Start with the city of this Mac's time zone, so the forecast works before anyone sets it up.
+  async function guessCity() {
+    if (S.weather.place || Sill.saved.weather) return;
+    const city = Intl.DateTimeFormat().resolvedOptions().timeZone.split('/').pop().replace(/_/g, ' ');
+    const [place] = await Gadgets.findPlaces(city).catch(() => []);
+    if (place) await Sill.patch({ weather: { ...S.weather, place } });
+  }
+  const weather = async () => { await Gadgets.loadWeather(S); stage(); };
+
+  document.addEventListener('input', e => {
+    const t = e.target;
+    if ('folderPick' in t.dataset) { folder.color = t.value; drawFolder(); return; }
+    if ('folderMark' in t.dataset) { folder.mark = [...t.value.trim()].slice(0, 2).join(''); drawFolder(); return; }
+    if (t.dataset.color != null) { draft.colors = draft.colors.with(+t.dataset.color, t.value); stage(); return; }
+    if (t.type === 'range') { t.style.setProperty('--fill', (t.value - t.min) / (t.max - t.min)); $('output', t.parentElement).textContent = +t.max > 2 ? t.value : percent(+t.value); set(t.dataset.set, t.value, false); }
+    else if (t.type === 'color') set(t.dataset.set, t.value, false);
+  });
+  document.addEventListener('change', e => {
+    const t = e.target; if (t.dataset.color != null) { strip(); controls(); return; }
+    if (t.dataset.set) { set(t.dataset.set, t.type === 'checkbox' ? t.checked : t.value, true); all(); }
+  });
+  document.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (e.target.id === 'placeForm') {
+      const name = $('#place').value.trim(); if (!name) return;
+      const found = await attempt(() => Gadgets.findPlaces(name)); if (!found) return;
+      places = found; document.activeElement.blur(); controls();
+    }
+    if (e.target.id === 'saveForm') {
+      const name = $('#lookName').value.trim(); if (!name) { $('#lookName').focus(); return; }
+      const mine = { id: `mine-${Date.now()}`, name, background: copy(S.background || draft), style: copy(S.style), clock: S.clock.kind, layout: { gadgets: copy(S.gadgets), positions: copy(S.positions) }, mac: { dark: Sill.mac.dark, accent: Sill.mac.accent } };
+      document.activeElement.blur(); lookId = mine.id; await Sill.patch({ myLooks: [...S.myLooks, mine] }); all(); $('#strip').scrollLeft = 1e5;
+    }
+  });
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b || b.closest('[inert]')) return; const d = b.dataset;
+    if (d.section) { section = d.section; nav(); $('#inspector').scrollTop = 0; document.body.dataset.section = section; all(); }
+    else if (d.look) { lookId = d.look; all(); }
+    else if ('use' in d) working(useLook);
+    else if ('forget' in d) { const id = lookId; lookId = 'sea'; await Sill.patch({ myLooks: S.myLooks.filter(l => l.id !== id) }); all(); }
+    else if (d.kind) { const k = Backgrounds.kinds[d.kind]; draft = { ...draft, kind: d.kind, colors: d.kind === 'photo' ? Backgrounds.photoColors() : [...k.palettes[0]], seed: k.seed, grain: draft.grain }; all(); }
+    else if ('photo' in d) { const data = await attempt(() => Sill.call('pickPhoto')); if (data && await Backgrounds.setPhoto(data)) { thumbs.clear(); painted = ''; draft = { ...draft, kind: 'photo', colors: Backgrounds.photoColors(), grain: 0, seed: Date.now() % 1e6 }; all(); } }
+    else if (d.palette) { draft.colors = [...Backgrounds.kinds[draft.kind].palettes[d.palette]]; all(); }
+    else if ('shuffle' in d) { draft.seed = 1 + Math.floor(Math.random() * 1e6); all(); }
+    else if ('setbg' in d) working(() => sendBackground(copy(draft)));
+    else if (d.folderColor) { folder.color = d.folderColor; all(); }
+    else if ('folderApply' in d) { const big = document.createElement('canvas'); big.width = big.height = 512; tint(big, folder.color, folder.mark); const n = await attempt(() => Sill.call('setFolderIcons', { data: big.toDataURL().split(',')[1] })); if (n) toast(n === 1 ? 'Folder updated' : `${n} folders updated`); }
+    else if ('folderReset' in d) { const n = await attempt(() => Sill.call('resetFolderIcons')); if (n) toast(n === 1 ? 'Folder restored' : `${n} folders restored`); }
+    else if ('daynight' in d) working(startDayNight);
+    else if ('daynightOff' in d) { await attempt(() => Sill.call('dayNight', { on: false })); Sill.patch({ dayNight: { ...S.dayNight, on: false } }); }
+    else if ('frame' in d) { if (await attempt(() => Sill.call('pickFrame'))) { await Gadgets.loadFrame(); Sill.patch({ frame: Date.now() }); } }
+    else if (d.dropCity) Sill.patch({ world: S.world.filter((_, i) => i !== +d.dropCity) });
+    else if ('export' in d) attempt(() => { const l = currentLook(); return Sill.call('saveLook', { name: l.name, text: LookFile.write(l, parts(l)) }); });
+    else if ('import' in d) attempt(async () => {
+      const text = await Sill.call('openLook'); if (!text) return;
+      let raw; try { raw = JSON.parse(text); } catch { throw new Error('That file is not a look'); }
+      const l = { ...LookFile.clean(raw), id: `mine-${Date.now()}` }; lookId = l.id; await Sill.patch({ myLooks: [...S.myLooks, l] }); all();
+    });
+    else if (d.gadget) { places = null; chosen = d.gadget; all(); }
+    else if (d.accent) { Sill.patch({ style: { ...S.style, accent: d.accent } }); }
+    else if (d.macaccent) { set('mac.accent', +d.macaccent, true); all(); }
+    else if (d.place && chosen === 'world') { const c = places[d.place]; places = null; Sill.patch({ world: [...S.world, { name: c.name, tz: c.tz }].slice(0, 5) }); }
+    else if (d.place) { const place = places[d.place]; places = null; Sill.patch({ weather: { ...S.weather, place } }); weather(); }
+    else if (d.zone) { zone = d.zone; all(); attempt(() => Sill.call('tile', { zone: d.zone })); }
+    else if ('allow' in d) Sill.call('askWindows');
+    else if ('restore' in d) attempt(() => Sill.call('restore'));
+  });
+  // Command Z steps back through changes, except while typing.
+  const past = [], patch = Sill.patch; let undoing = false;
+  Sill.patch = changes => { if (!undoing) { past.push(Object.fromEntries(Object.keys(changes).map(k => [k, copy(S[k] ?? null)]))); if (past.length > 60) past.shift(); } return patch(changes); };
+  document.addEventListener('keydown', e => {
+    if (e.metaKey && !e.shiftKey && e.key === 'z' && !e.target.matches('input[type=text]')) {
+      e.preventDefault(); const last = past.pop(); if (!last) return;
+      undoing = true; Sill.patch(last); undoing = false;
+      if (last.background) sendBackground(last.background);
+    }
+    if (e.metaKey && +e.key >= 1 && +e.key <= 9) { e.preventDefault(); $$('#nav button')[e.key - 1].click(); }
+  });
+  // Pointing at a layout shows it. Clicking moves the window you were last working in.
+  $('#strip').addEventListener('pointerover', e => { const z = e.target.closest('[data-zone]'); if (z && z.dataset.zone !== zone) { zone = z.dataset.zone; $$('[data-zone]', $('#strip')).forEach(b => b.setAttribute('aria-pressed', b === z)); $('#strip')._html = ''; stage(); } });
+  let could = Sill.mac.windowsAllowed;
+  Sill.on('mac', mac => { if (mac.windowsAllowed && !could) toast('Sill can move windows now'); could = mac.windowsAllowed; });
+  Sill.on('state', all); Sill.on('mac', all); Sill.on('screens', all);
+  new ResizeObserver(stage).observe($('#stageArea'));
+  const playing = () => S.gadgets.music.on ? Gadgets.loadTrack().catch(() => {}) : null;
+  setInterval(async () => { if (document.hidden) return; await playing(); stage(); }, 5000);
+  await document.fonts.ready;
+  document.body.dataset.section = section; nav(); all(); guessCity().then(weather);
+  Gadgets.loadStats().then(stage).catch(() => {});
+  // Opened with --look: apply it straight away.
+  if (Sill.wanted) { const id = Object.keys(allLooks()).find(k => [k, allLooks()[k].name.toLowerCase()].includes(Sill.wanted.toLowerCase())); if (id) { lookId = id; all(); working(useLook); } else toast(`There is no look called ${Sill.wanted}`); }
+})();
