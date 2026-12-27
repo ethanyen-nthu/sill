@@ -17,6 +17,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     static let shared = App()
     var desk: Desk?
     var panel: SidePanel?
+    var island: Island?
     private var settings: WebHost?
     private var statusItem: NSStatusItem?
     private var awake: NSObjectProtocol?
@@ -28,6 +29,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Store.shared.patch(["timer": NSNull()])
         desk = Desk()
         panel = SidePanel()
+        island = Island()
         desk?.sync()
         reloadHotkeys()
         DayNight.start()
@@ -68,12 +70,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         state.removeValue(forKey: "originals")
         for key in ["freshened", "backgroundFiles", "schedule", "phase", "tidied", "tidiedFolders"] { state.removeValue(forKey: key) }
         let screens = NSScreen.screens.map { screen -> [String: Any] in
-            ["id": screen.idString, "width": Double(screen.frame.width), "height": Double(screen.frame.height),
+            ["notch": Double(Island.notch(of: screen)?.width ?? 0), "id": screen.idString, "width": Double(screen.frame.width), "height": Double(screen.frame.height),
              "scale": Double(screen.backingScaleFactor), "name": screen.localizedName,
              "menuBar": Double(max(0, screen.frame.maxY - screen.visibleFrame.maxY))]
         }
         return ["version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "", "state": state, "screens": screens, "mac": macSnapshot(), "dock": Launcher.dock(),
-                "looks": LookFiles.included(), "wanted": wantedLook ?? NSNull()]
+                "looks": LookFiles.included(), "lyricBar": LyricBar.place?.path ?? "", "wanted": wantedLook ?? NSNull()]
     }
 
     private func macSnapshot() -> [String: Any] {
@@ -98,12 +100,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if changes["focus"] != nil { Focus.settingsChanged() }
         if changes["breaks"] != nil { Breaks.sync() }
         if changes["standBy"] != nil { StandBy.sync() }
+        if changes["island"] != nil { island?.sync() }
         broadcast("state", changes)
+    }
+
+    /// Puts away whatever is open over the desktop, before something else happens there.
+    func tuck() {
+        panel?.hide()
+        island?.hide()
     }
 
     private func broadcast(_ event: String, _ payload: Any) {
         desk?.broadcast(event, payload)
         panel?.send(event, payload)
+        island?.send(event, payload)
         settings?.send(event, payload)
     }
 
@@ -145,6 +155,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             MainActor.assumeIsolated {
                 NSSound(named: "Glass")?.play()
                 App.shared.change(["timer": NSNull()])
+                App.shared.island?.notice("timer", "Your \(Int(minutes)) minutes are up")
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -220,6 +231,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func standBy() { StandBy.show() }
     @objc private func takeBreak() { Breaks.show() }
     @objc private func toggleClean() { CleanDesktop.toggle() }
+    @objc private func openIsland() { island?.toggle() }
     @objc private func togglePanel() { panel?.toggle() }
     @objc private func toggleGadgets() {
         let hidden = Store.shared.state["gadgetsHidden"] as? Bool ?? false
@@ -262,6 +274,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let menu = NSMenu()
         menu.addItem(item("Customize…", #selector(openSettings), mine: true))
         menu.addItem(item("Side Panel", #selector(togglePanel), mine: true))
+        menu.addItem(item("Island", #selector(openIsland), mine: true))
         menu.addItem(item("Focus", #selector(toggleFocus), mine: true))
         menu.addItem(item("Hide Other Apps", #selector(hideOthers), mine: true))
         menu.addItem(item("Pick a Color", #selector(pickColor), mine: true))

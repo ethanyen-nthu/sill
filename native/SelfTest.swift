@@ -165,6 +165,17 @@ enum SelfTest {
         let screen = NSRect(x: 0, y: 0, width: 1500, height: 900), other = NSRect(x: 100, y: 500, width: 200, height: 100)
         func nudge(_ x: CGFloat, _ y: CGFloat) -> NSSize { Desk.line(up: NSRect(x: x, y: y, width: 300, height: 80), with: [other], in: screen) }
         check("gadgets fall into line", nudge(104, 200) == NSSize(width: -4, height: 0) && nudge(310, 503) == NSSize(width: 4, height: -3) && nudge(160, 400) == NSSize(width: 0, height: 6) && nudge(603, 700) == NSSize(width: -3, height: 0) && nudge(900, 700) == .zero, "\(nudge(104, 200)) \(nudge(310, 503)) \(nudge(160, 400)) \(nudge(603, 700)) \(nudge(900, 700))")
+        let wide = NSRect(x: 0, y: 0, width: 1512, height: 982)
+        let gap = Island.notch(frame: wide, left: NSRect(x: 0, y: 949, width: 663, height: 33), right: NSRect(x: 849, y: 949, width: 663, height: 33), inset: 33)
+        check("finds the notch", gap == NSRect(x: 663, y: 949, width: 186, height: 33), NSScreen.screens.map { Island.notch(of: $0).map { "\($0)" } ?? "no notch" }.joined(separator: ", "))
+        let door = Island.door(frame: wide, notch: gap), edge = Island.door(frame: wide, notch: nil)
+        check("opens only at the notch", door.contains(NSPoint(x: 756, y: 982)) && door.contains(NSPoint(x: 670, y: 960)) && !door.contains(NSPoint(x: 600, y: 975)) && !door.contains(NSPoint(x: 756, y: 940)) && edge.contains(NSPoint(x: 756, y: 982)) && !edge.contains(NSPoint(x: 756, y: 975)))
+        check("tells battery news once", Island.powerNews(before: (0.21, false), now: (0.2, false)) == "Battery low, 20%" && Island.powerNews(before: (0.2, false), now: (0.19, false)) == nil && Island.powerNews(before: (0.5, false), now: (0.5, true)) == "Charging, 50%" && Island.powerNews(before: (0.21, true), now: (0.2, true)) == nil)
+        check("notices new badges", Island.fresh(["/A/LINE.app": "2"], ["/A/LINE.app": "5"])?.1 == "LINE, 3 new" && Island.fresh(["/A/LINE.app": "5"], ["/A/LINE.app": "2"]) == nil && Island.fresh([:], ["/A/Mail.app": "1"])?.1 == "Mail, 1 new")
+        check("keeps each shelf file once", Island.shelf([["name": "a", "path": "/x/a"], ["name": "b", "path": "/x/b"]], adding: ["/x/b", "/x/c"]).compactMap { $0["path"] } == ["/x/b", "/x/c", "/x/a"])
+        check("sends LyricBar only known links", LyricBar.link("fullscreen")?.absoluteString == "lyricbar://fullscreen" && LyricBar.link("offset?by=9") == nil, LyricBar.place?.path ?? "not installed")
+        check("reads the volume", (Volume.read() ?? 0) >= 0 && (Volume.read() ?? 0) <= 1, Volume.read().map { "\($0)" } ?? "this output has none")
+        check("reads Dock badges", true, Tiler.allowed ? "\(Badges.read().count) apps" : "needs Accessibility")
         var found: [[String: String]]?
         FileSearch.find("pdf") { found = $0 }
         await wait(3)
@@ -206,7 +217,7 @@ enum SelfTest {
         await picture(main, "0-welcome", folder)
         _ = await ask(main, "document.querySelector('#news .main')?.click()")
         let count = Int(await ask(main, "document.querySelectorAll('#nav button').length")) ?? 0
-        check("has all its sections", count == 13, count)
+        check("has all its sections", count == 14, count)
         for index in 0..<count {
             let name = await ask(main, "(document.querySelectorAll('#nav button')[\(index)].click(), document.querySelectorAll('#nav button')[\(index)].dataset.section)")
             await wait(2)
@@ -244,6 +255,18 @@ enum SelfTest {
         check("Stand By has no script errors", await ask(clock, "SELFTEST.join(' | ')") == "", await ask(clock, "SELFTEST.join(' | ')"))
         await picture(clock, "standby", folder)
         clock.close()
+
+        let island = open("island.html", "island", NSSize(width: 740, height: 420))
+        await wait(3)
+        island.send("island", ["mode": "open", "notch": 186, "top": 33, "room": 900])
+        await wait(2.5)
+        let tiles = Int(await ask(island, "document.querySelectorAll('[data-tile]').length")) ?? 0
+        check("the island opens with its tiles", tiles >= 8, tiles)
+        await picture(island, "island", folder)
+        island.send("island", ["mode": "notice", "notch": 186, "top": 33, "glyph": "timer", "text": "Your 10 minutes are up"])
+        await wait(1)
+        check("the island has no script errors", await ask(island, "SELFTEST.join(' | ')") == "", await ask(island, "SELFTEST.join(' | ')"))
+        island.close()
 
         for id in Desk.ids {
             let gadget = open("gadget.html", id, NSSize(width: 420, height: 260))

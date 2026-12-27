@@ -71,6 +71,7 @@ enum Breaks {
     static func show(quietly: Bool = false) {
         guard !showing else { return }
         StandBy.end()
+        App.shared.tuck()
         cover.show("break.html", id: "break", seconds: 0.9, quietly: quietly)
         // The page ends the break itself. This makes sure the screen always comes back.
         let timer = Timer(timeInterval: length + 6, repeats: false) { _ in MainActor.assumeIsolated { end() } }

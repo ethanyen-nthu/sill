@@ -87,6 +87,7 @@ enum StandBy {
 
     static func show(byItself: Bool = false, quietly: Bool = false) {
         guard !showing, !Breaks.showing else { return }
+        App.shared.tuck()
         from = NSEvent.mouseLocation
         began = Date()
         cover.show("standby.html", id: "standby", seconds: 1.2, quietly: quietly)

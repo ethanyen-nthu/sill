@@ -14,7 +14,7 @@ enum Commands {
         "look", "background", "style", "gadgets", "positions", "notes", "todos", "clock", "weather", "myLooks",
         "everySpace", "gadgetsHidden", "panelSide", "panelEdge", "panelKey", "pins", "folders",
         "windowKeys", "windowModifier", "windowGap", "world", "countdown", "frame", "dayNight", "keys", "workspaces", "clipboard", "seen", "focus", "fresh", "filesAsked",
-        "habits", "breaks", "standBy", "swatches", "links", "engine",
+        "habits", "breaks", "standBy", "swatches", "links", "engine", "island", "shelf",
     ]
 
     static func run(_ command: String, _ args: [String: Any], from host: WebHost) throws -> Any? {
@@ -22,7 +22,7 @@ enum Commands {
         // The self-test draws everything but leaves the Mac as it is.
         if SelfTest.folder != nil {
             if command == "setBackground" { SelfTest.note(args["images"] as? [[String: Any]] ?? []); return nil }
-            if ["mac", "restore", "timer", "music", "open", "tile", "web", "pickColor", "breakNow", "standBy"].contains(command) { return nil }
+            if ["mac", "restore", "timer", "music", "open", "tile", "web", "pickColor", "breakNow", "standBy", "lyricBar", "setVolume", "airDrop", "reveal", "sidePanel"].contains(command) { return nil }
         }
         switch command {
         case "boot": return app.snapshot()
@@ -37,17 +37,17 @@ enum Commands {
         case "photo": return Wallpaper.photoData()
         case "pickColors": return Wallpaper.pickForColors()
         case "pickColor":
-            app.panel?.hide()
+            app.tuck()
             // The panel slides away first, so it is not in the way.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { Picker.pick() }
         case "web":
             guard let url = web(args["url"] as? String ?? ""), NSWorkspace.shared.open(url) else { throw Problem(text: "That address could not be opened") }
-            app.panel?.hide()
+            app.tuck()
         case "breakNow":
-            app.panel?.hide()
+            app.tuck()
             Breaks.show()
         case "standBy":
-            app.panel?.hide()
+            app.tuck()
             StandBy.show()
         case "standByDone": StandBy.end()
         case "breakDone":
@@ -67,15 +67,15 @@ enum Commands {
         case "icon": return Pictures.icon(try path(args))
         case "open":
             guard NSWorkspace.shared.open(URL(fileURLWithPath: try path(args))) else { throw Problem(text: "That could not be opened") }
-            app.panel?.hide()
+            app.tuck()
         case "pickFolder": return Launcher.pickFolder()
         case "tile":
             guard Tiler.allowed else { Tiler.askPermission(); throw Problem(text: "Turn on Sill in Accessibility, then try again") }
-            app.panel?.hide()
+            app.tuck()
             Tiler.place(args["zone"] as? String ?? "")
         case "focus": Focus.set(args["on"] as? Bool ?? false, minutes: (args["minutes"] as? NSNumber)?.doubleValue ?? 0)
         case "hideOthers":
-            app.panel?.hide()
+            app.tuck()
             return Focus.hideOthers()
         case "showAll": Focus.showAll()
         case "running": return Focus.list()
@@ -83,16 +83,16 @@ enum Commands {
         case "events": return Agenda.read()
         case "askCalendar": Agenda.ask()
         case "applyLook":
-            app.panel?.hide()
+            app.tuck()
             Studio.apply(look: args["id"] as? String ?? "")
         case "studioDone": Studio.done()
         case "windows": return try Workspaces.list()
         case "jump":
-            app.panel?.hide()
+            app.tuck()
             try Workspaces.jump((args["id"] as? NSNumber)?.intValue ?? -1)
         case "captureWorkspace": return try Workspaces.capture()
         case "restoreWorkspace":
-            app.panel?.hide()
+            app.tuck()
             try Workspaces.restore(args["windows"] as? [[String: Any]] ?? [])
         case "clips": return Clipboard.items
         case "clearClips": Clipboard.clear()
@@ -111,7 +111,7 @@ enum Commands {
         case "tidy": return try Tidy.run(Set(args["kinds"] as? [String] ?? []))
         case "untidy": return Tidy.undo()
         case "clean":
-            app.panel?.hide()
+            app.tuck()
             CleanDesktop.toggle()
         case "recording": Hotkeys.paused = args["on"] as? Bool ?? false
         case "pickShots":
@@ -143,8 +143,33 @@ enum Commands {
             host.setGlass(args["glass"] as? Bool ?? false, dark: args["dark"] as? Bool ?? true, radius: CGFloat((args["radius"] as? NSNumber)?.doubleValue ?? 24))
         case "panelTone": app.panel?.setTone(dark: args["dark"] as? Bool ?? true)
         case "hidePanel": app.panel?.hide()
+        case "island": app.island?.show(byKey: args["focus"] as? Bool ?? false)
+        case "hideIsland": app.island?.hide()
+        case "islandSize": app.island?.resize((args["height"] as? NSNumber)?.doubleValue ?? 0)
+        case "islandHold": app.island?.hold("typing", args["on"] as? Bool ?? false)
+        case "sidePanel":
+            app.island?.hide()
+            app.panel?.toggle()
+        case "dragFile": host.view.dragFile = args["path"] as? String
+        case "reveal":
+            let path = try path(args)
+            app.tuck()
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        case "airDrop":
+            let files = (args["paths"] as? [String] ?? []).filter { FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+            guard !files.isEmpty else { throw Problem(text: "Those files are no longer there") }
+            app.tuck()
+            NSApp.activate(ignoringOtherApps: true)
+            NSSharingService(named: .sendViaAirDrop)?.perform(withItems: files)
+        case "volume": return Volume.read()
+        case "setVolume": Volume.set((args["level"] as? NSNumber)?.doubleValue ?? 0)
+        case "lyricBar":
+            guard LyricBar.place != nil, let link = LyricBar.link(args["action"] as? String ?? "") else { throw Problem(text: "LyricBar is not on this Mac") }
+            let how = NSWorkspace.OpenConfiguration()
+            how.activates = false
+            NSWorkspace.shared.open(link, configuration: how, completionHandler: nil)
         case "settings":
-            app.panel?.hide()
+            app.tuck()
             app.openSettings()
         default: throw Problem(text: "Unknown request: \(command)")
         }
