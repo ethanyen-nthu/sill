@@ -11,7 +11,9 @@
 - **Gadgets.** Clock, calendar, weather, next events, music, photo, world clock, countdown, to-do, habits, notes, timer, Mac stats and calming sounds, in real Mac glass on your desktop. They line up as you drag them.
 - **Folder colors.** Tint any folder and add a letter or emoji.
 - **Day and night.** Two looks that swap at the times you choose.
-- **Island.** Move the pointer into the camera notch and your own control center opens: apps, a calculator, music, volume, timers, notes, a shelf for files and more. Drag its tiles to arrange them. Without a notch, it opens at the top edge.
+- **Island.** Move the pointer into the camera notch and your own control center opens: search, apps, a calculator, music, volume, timers, notes, a shelf for files and more. Show everything, a panel for one job, or a single app. Without a notch, it opens at the top edge.
+- **Apps.** Every app gets its own page. Turn any command from its menus into a button in the island, and choose a glow for when it has something new.
+- **Claude Code.** The notch glows green when Claude Code is done and orange when it needs you, and the island shows your 5-hour limit, weekly limit and context. You connect it with one button and can disconnect it the same way.
 - **Side panel.** Press <kbd>⌥ Space</kbd> or rest the pointer on the screen edge. One search finds apps, open windows and files, does sums, converts units (`10 km to mi`) and searches the web or your own links (`youtube lofi`). It also lists your open windows and can remember what you copied.
 - **Focus.** One app at a time: others step back when you switch, and everything behind the front window dims. Run it for 25 or 50 minutes, or until you end it.
 - **Breaks.** A calm screen with a breathing circle, as often as you like. It waits during calls, videos and timed Focus sessions, and starts over when you have been away.
@@ -104,6 +106,7 @@ Choose **Restore Mac**, quit Sill from its menu bar icon, then delete the app an
 - macOS sets a background for one Space at a time, so Sill applies it to each Space as you visit it.
 - Apple's moving and time-of-day wallpapers may need choosing again after **Restore Mac**.
 - Dimming takes a rest while an app is in full screen, because macOS lets nothing sit behind it there.
+- The Claude Code glow uses its official hooks, so it works with Claude Code only, not with ordinary Claude chats. Connecting adds lines to `~/.claude/settings.json`. The 5-hour and weekly limits come from Claude Code's status line, or from a file another tool writes.
 - macOS keeps other apps' notifications private. The island can tell you how many are new, from the numbers on Dock icons, but not what they say.
 - Gadgets stay on the main display.
 - macOS shows Sill only the windows on the current Space.

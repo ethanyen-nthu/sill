@@ -7,10 +7,11 @@ import ApplicationServices
 final class Island: NSObject, NSWindowDelegate {
     private enum Mode { case away, notice, open }
     let host = WebHost(page: "island.html", id: "island", clear: true)
-    private let window = QuietPanel(size: NSSize(width: Island.width, height: 420))
+    private let window = QuietPanel(size: NSSize(width: 740, height: 420))
     private var mode = Mode.away
     private var round = 0
     private var height: CGFloat = 420
+    private var width: CGFloat = 740
     private var watcher: Timer?
     private var news: Timer?
     private var near = 0
@@ -20,7 +21,6 @@ final class Island: NSObject, NSWindowDelegate {
     private var dragSeen = NSPasteboard(name: .drag).changeCount
     /// Reasons to stay open while the pointer is elsewhere: typing, a shortcut, or a file on its way.
     private var holds: Set<String> = []
-    private static let width: CGFloat = 740
     private static let noticeSize = NSSize(width: 420, height: 96)
     var showing: Bool { mode == .open }
     private static let high = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
@@ -57,7 +57,7 @@ final class Island: NSObject, NSWindowDelegate {
         news?.invalidate()
         watcher = nil
         news = nil
-        guard Island.on else { hide(); return }
+        guard Island.on else { hide(); rest(); return }
         let watcher = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.watch() } }
         watcher.tolerance = 0.03
         RunLoop.main.add(watcher, forMode: .common)
@@ -151,12 +151,13 @@ final class Island: NSObject, NSWindowDelegate {
     func show(byKey: Bool = false, forFiles: Bool = false) {
         guard mode != .open, !Breaks.showing, !StandBy.showing else { return }
         mode = .open
+        folding = false
         round += 1
         far = 0
         holds = byKey ? ["key"] : []
         window.ignoresMouseEvents = false
         window.level = forFiles ? Island.low : Island.high
-        place(NSSize(width: Island.width, height: height))
+        place(NSSize(width: width, height: height))
         window.alphaValue = 1
         if byKey {
             window.makeKeyAndOrderFront(nil)
@@ -170,25 +171,62 @@ final class Island: NSObject, NSWindowDelegate {
 
     func hide() {
         guard mode != .away else { return }
+        let before = mode
         mode = .away
+        folding = true
         round += 1
         near = 0
         holds = []
         host.view.dragFile = nil
+        if before == .open {
+            Claude.seen()
+            for source in glows.keys where source.hasPrefix("news ") { glows[source] = nil }
+            host.send("glow", ["color": shining ?? ""])
+        }
         host.send("island", ["mode": "away"])
         let mine = round
         // The page folds back into the notch first.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self, self.round == mine else { return }
-            self.window.orderOut(nil)
+            self.folding = false
+            self.rest()
         }
     }
 
+    // MARK: Glow
+
+    private var folding = false
+    private var glows: [String: (color: String, rank: Int)] = [:]
+
+    /// A colored edge around the notch, until whatever asked for it is over. The most pressing one shows.
+    func glow(_ source: String, _ color: String?, rank: Int = 1) {
+        let before = shining
+        glows[source] = color.map { ($0, rank) }
+        guard shining != before else { return }
+        host.send("glow", ["color": shining ?? ""])
+        if mode == .away, !folding { rest() }
+    }
+
+    var shining: String? { Island.on ? glows.values.max { $0.rank < $1.rank }?.color : nil }
+
+    /// Closed: only the glow is left, or nothing at all. It never takes a click.
+    private func rest() {
+        guard shining != nil, let screen, !Breaks.showing, !StandBy.showing else { window.orderOut(nil); return }
+        window.ignoresMouseEvents = true
+        window.level = Island.high
+        let notch = Island.notch(of: screen)
+        place(NSSize(width: (notch?.width ?? 180) + 160, height: (notch?.height ?? 4) + 60))
+        window.alphaValue = 1
+        window.orderFrontRegardless()
+        host.send("island", shape.merging(["mode": "rest", "covered": covered]) { $1 })
+    }
+
     /// The page knows how tall its tiles are.
-    func resize(_ value: Double) {
+    func resize(_ value: Double, width wide: Double) {
         guard let screen else { return }
         height = min(max(CGFloat(value), 90), screen.frame.height * 0.8)
-        if mode == .open { place(NSSize(width: Island.width, height: height)) }
+        width = min(max(CGFloat(wide), 300), screen.frame.width)
+        if mode == .open { place(NSSize(width: width, height: height)) }
     }
 
     func hold(_ reason: String, _ on: Bool) { if on { holds.insert(reason) } else { holds.remove(reason) } }
@@ -227,6 +265,7 @@ final class Island: NSObject, NSWindowDelegate {
     func notice(_ glyph: String, _ text: String, path: String = "") {
         guard Island.on, mode != .open, !Breaks.showing, !StandBy.showing else { return }
         mode = .notice
+        folding = false
         round += 1
         window.ignoresMouseEvents = true
         window.level = Island.high
@@ -248,11 +287,16 @@ final class Island: NSObject, NSWindowDelegate {
 
     private func look() {
         beats += 1
-        if Island.wants("badges") || mode == .open {
+        if mode == .away, !folding, shining != nil { rest() }
+        if Island.wants("badges") || mode == .open || (Store.shared.dict("apps").values.contains { ($0 as? [String: Any])?["glow"] as? Bool ?? false }) {
             let before = Badges.latest, now = Badges.read()
             if now != before {
                 host.send("badges", now)
-                if Island.wants("badges"), Badges.ready, let (path, text) = Island.fresh(before, now) { notice("bell", text, path: path) }
+                if Badges.ready, let (path, text) = Island.fresh(before, now) {
+                    if let color = Island.newsColor(path) { glow("news " + path, color) }
+                    if Island.wants("badges") { notice("bell", text, path: path) }
+                }
+                for source in glows.keys where source.hasPrefix("news ") && now[String(source.dropFirst(5))] == nil { glow(source, nil) }
             }
             Badges.ready = true
         }
@@ -273,6 +317,14 @@ final class Island: NSObject, NSWindowDelegate {
             track = title
         }
     }
+
+    /// The color someone chose for an app's news, or nil when it should not glow.
+    private static func newsColor(_ path: String) -> String? {
+        let app = Store.shared.dict("apps")[path] as? [String: Any]
+        return app?["glow"] as? Bool ?? false ? app?["color"] as? String ?? "#5ac8fa" : nil
+    }
+
+    func appChanged(to app: NSRunningApplication) { if let path = app.bundleURL?.path { glow("news " + path, nil) } }
 
     static func powerNews(before: (Double, Bool), now: (Double, Bool)) -> String? {
         let percent = Int((now.0 * 100).rounded())

@@ -37,6 +37,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Focus.start()
         Breaks.sync()
         StandBy.sync()
+        Claude.sync()
         Studio.start()
 
         Tiler.lastApp = NSWorkspace.shared.frontmostApplication
@@ -75,7 +76,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
              "menuBar": Double(max(0, screen.frame.maxY - screen.visibleFrame.maxY))]
         }
         return ["version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "", "state": state, "screens": screens, "mac": macSnapshot(), "dock": Launcher.dock(),
-                "looks": LookFiles.included(), "lyricBar": LyricBar.place?.path ?? "", "wanted": wantedLook ?? NSNull()]
+                "looks": LookFiles.included(), "lyricBar": LyricBar.place?.path ?? "", "claude": Claude.snapshot(), "wanted": wantedLook ?? NSNull()]
     }
 
     private func macSnapshot() -> [String: Any] {
@@ -111,7 +112,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// The page that made a change already shows it. Hearing it back could undo what is being typed or dragged.
-    private func broadcast(_ event: String, _ payload: Any, except sender: WebHost? = nil) {
+    func broadcast(_ event: String, _ payload: Any, except sender: WebHost? = nil) {
         desk?.broadcast(event, payload, except: sender)
         for page in [panel?.host, island?.host, settings] where page != nil && page !== sender { page?.send(event, payload) }
     }
@@ -169,6 +170,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let previous = Tiler.lastApp
         Tiler.lastApp = app
         Focus.appChanged(from: previous, to: app)
+        Claude.appChanged(to: app)
+        island?.appChanged(to: app)
     }
 
     @objc private func spaceChanged(_ note: Notification) { Wallpaper.spaceChanged() }

@@ -14,7 +14,7 @@ enum Commands {
         "look", "background", "style", "gadgets", "positions", "notes", "todos", "clock", "weather", "myLooks",
         "everySpace", "gadgetsHidden", "panelSide", "panelEdge", "panelKey", "pins", "folders",
         "windowKeys", "windowModifier", "windowGap", "world", "countdown", "frame", "dayNight", "keys", "workspaces", "clipboard", "seen", "focus", "fresh", "filesAsked",
-        "habits", "breaks", "standBy", "swatches", "links", "engine", "island", "shelf",
+        "habits", "breaks", "standBy", "swatches", "links", "engine", "island", "shelf", "apps", "claude",
     ]
 
     static func run(_ command: String, _ args: [String: Any], from host: WebHost) throws -> Any? {
@@ -145,8 +145,19 @@ enum Commands {
         case "hidePanel": app.panel?.hide()
         case "island": app.island?.show(byKey: args["focus"] as? Bool ?? false)
         case "hideIsland": app.island?.hide()
-        case "islandSize": app.island?.resize((args["height"] as? NSNumber)?.doubleValue ?? 0)
+        case "islandSize": app.island?.resize((args["height"] as? NSNumber)?.doubleValue ?? 0, width: (args["width"] as? NSNumber)?.doubleValue ?? 740)
         case "islandHold": app.island?.hold("typing", args["on"] as? Bool ?? false)
+        case "menus": return try Menus.list(try path(args))
+        case "pressMenu": try Menus.press(try path(args), args["steps"] as? [String] ?? [])
+        case "claude": return Claude.snapshot()
+        case "claudeConnect": try Claude.connect(args["on"] as? Bool ?? false)
+        case "claudeLine": try Claude.line(args["on"] as? Bool ?? false)
+        case "claudeOpen":
+            app.tuck()
+            try Claude.open()
+        case "tryGlow":
+            app.island?.glow("try", args["color"] as? String, rank: 3)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { app.island?.glow("try", nil) }
         case "sidePanel":
             app.island?.hide()
             app.panel?.toggle()
