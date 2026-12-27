@@ -10,7 +10,23 @@ final class ClickThroughWebView: WKWebView {
 
     /// Set on a page that takes files.
     var takesFiles: (([String]) -> Void)? { didSet { if takesFiles != nil { registerForDraggedTypes([.fileURL]) } } }
-    var dragging: ((Bool) -> Void)? { didSet { source.ended = { [weak self] in self?.dragging?(false) } } }
+    var dragging: ((Bool) -> Void)? {
+        didSet {
+            source.ended = { [weak self] in
+                self?.letGo()
+                self?.dragging?(false)
+            }
+        }
+    }
+
+    /// WebKit never saw the button go up, because the drag took over. It hears so afterwards: any sooner spoils the drag.
+    /// The spot is far outside the page, so it does not count as a click on the file.
+    private func letGo() {
+        guard let window, let up = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: -500, y: -500), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0) else { return }
+        super.mouseUp(with: up)
+    }
+
     /// The file under the pointer. A drag that starts on it carries the real file.
     var dragFile: String?
     private var pressed: NSEvent?
@@ -55,9 +71,6 @@ final class ClickThroughWebView: WKWebView {
         item.setDraggingFrame(NSRect(x: spot.x - 24, y: spot.y - 24, width: 48, height: 48), contents: icon)
         dragging?(true)
         beginDraggingSession(with: [item], event: start, source: source)
-        // WebKit still thinks the button is down. It hears of a release far outside the page, so this is not a click on the file.
-        if let up = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: -500, y: -500), modifierFlags: [], timestamp: event.timestamp, windowNumber: event.windowNumber,
-                                       context: nil, eventNumber: event.eventNumber, clickCount: 1, pressure: 0) { super.mouseUp(with: up) }
     }
 }
 
