@@ -3,10 +3,11 @@
 (async () => {
   await Sill.start();
   const S = Sill.state;
-  const SECTIONS = { looks: 'Looks', background: 'Background', gadgets: 'Gadgets', folders: 'Folder Colors', daynight: 'Day & Night', island: 'Island', panel: 'Side Panel', focus: 'Focus', breaks: 'Breaks', standby: 'Stand By', windows: 'Windows', desktop: 'Desktop', dock: 'Dock & Finder', restore: 'Restore Mac' };
+  const SECTIONS = { looks: 'Looks', background: 'Background', gadgets: 'Gadgets', folders: 'Folder Colors', daynight: 'Day & Night', island: 'Island', apps: 'Apps', panel: 'Side Panel', focus: 'Focus', breaks: 'Breaks', standby: 'Stand By', windows: 'Windows', desktop: 'Desktop', dock: 'Dock & Finder', restore: 'Restore Mac' };
   let section = 'looks', lookId = S.look || 'sea', chosen = 'clock', zone = 'left', places = null, busy = false;
   let running = [], minutes = 25, recording = null, update = '', fresh = false, arrangement = null, plan = null, skipped = new Set();
-  let everyApp = [], tileWords = '', pulled = null;
+  let everyApp = [], tileWords = '', pulled = null, appPath = '', menuWords = '';
+  const menusOf = new Map();
   const include = { background: true, layout: true, mac: true };
   let draft = copy(S.background || LOOKS.sea.background);
   if (await Backgrounds.setPhoto(await Sill.call('photo'))) { /* An earlier picture is ready to use again. */ }
@@ -68,7 +69,7 @@
 
     const desk = $('#onDesk'), mac = Sill.mac, dockAt = mac.dockPosition || 'bottom', dockWide = mac.dockHide ? 0 : (mac.dockSize || 48) + 22;
     // The island is small, so its section looks closer at the top of the screen.
-    const zoom = section === 'island' ? Math.max(1, w / (764 * scale)) : 1;
+    const zoom = section === 'island' || section === 'apps' ? Math.max(1, w / (764 * scale)) : 1;
     paper.style.transform = zoom > 1 ? `scale(${zoom})` : ''; paper.style.transformOrigin = '50% 0';
     desk.style.cssText = `width:${screen.width}px;height:${screen.height}px;transform:translateX(${(w - screen.width * scale * zoom) / 2}px) scale(${scale * zoom})`;
     const free = { left: dockAt === 'left' ? dockWide : 0, right: dockAt === 'right' ? dockWide : 0, bottom: dockAt === 'bottom' ? dockWide : 0, top: 30 };
@@ -106,7 +107,7 @@
     }
     if (section === 'breaks') html += '<div class="mini-rest"><div class="rest" inert></div></div>';
     if (section === 'standby') html += '<div class="mini-rest"><div class="stand" inert></div></div>';
-    if (section === 'island') html += '<div class="mini-island"></div>';
+    if (section === 'island' || section === 'apps') html += '<div class="mini-island"></div>';
     if (section === 'panel') html += `<div class="mini-panel on-${S.panelSide}" style="top:${free.top + 12}px;bottom:${free.bottom + 12}px;${S.panelSide}:${free[S.panelSide] + 12}px"><aside class="panel" inert></aside></div>`;
     if (extra._html !== html) { extra._html = html; extra.innerHTML = html; dockIcons(extra); }
     const isle = $('.mini-island', extra); if (isle) drawIsland(isle);
@@ -119,16 +120,48 @@
 
   // ---- The island's tiles: drag to move, click the cross to remove ----
   function drawIsland(box) {
-    Island.render(box, S, Gadgets.facts(), { top: 30 });
+    const app = section === 'apps' && thisApp(), glow = app && appGlow(app.path);
+    box.classList.toggle('open', section === 'apps'); box.parentElement.classList.toggle('glowing', !!glow); if (glow) box.parentElement.style.setProperty('--glow', glow);
+    Island.render(box, app ? { ...S, island: { ...S.island, show: 'app', app } } : S, Gadgets.facts(), { top: 30 });
+    if (app || S.island.show === 'app') { $$('.i-remove', box).forEach(n => n.remove()); return; }
     for (const tile of $$('[data-tile]', box)) {
       tile.classList.toggle('pulled', pulled?.key === tile.dataset.tile);
       if (!$('.i-remove', tile)) tile.insertAdjacentHTML('beforeend', `<button class="i-remove" data-untile="${esc(tile.dataset.tile)}" aria-label="Remove">${icon('x', 12)}</button>`);
     }
   }
-  const setTiles = items => Sill.patch({ island: { ...S.island, items } });
+  const tilesNow = () => Island.items(S);
+  const setTiles = items => Sill.patch({ island: Island.withItems(S, items) });
+
+  // ---- Apps: each one has its own buttons and its own glow ----
+  const claudeApp = () => ({ name: 'Claude', path: Sill.claude.path || 'claude' }), isClaude = path => path === claudeApp().path, NEWS = '#5ac8fa';
+  const nameOf = path => (path.split('/').pop() || 'App').replace(/\.app$/, '');
+  function appsHere() {
+    const all = [claudeApp(), ...(Sill.lyricBar ? [{ name: 'LyricBar', path: Sill.lyricBar }] : []), ...Object.entries(S.apps).map(([path, a]) => ({ name: a.name || nameOf(path), path })), ...S.pins, ...Sill.dock], seen = new Set();
+    return all.filter(a => a.path && !seen.has(a.path) && seen.add(a.path)).slice(0, 24).map(a => ({ name: a.name, path: a.path }));
+  }
+  const thisApp = () => appsHere().find(a => a.path === appPath) || appsHere()[0];
+  const appGlow = path => isClaude(path) ? !S.claude.on ? '' : S.claude.doneGlow ? S.claude.doneColor : S.claude.askGlow ? S.claude.askColor : '' : S.apps[path]?.glow ? S.apps[path].color || NEWS : '';
+  const setApp = changes => { const a = thisApp(); return Sill.patch({ apps: { ...S.apps, [a.path]: { ...S.apps[a.path], name: a.name, ...changes } } }); };
+  async function loadMenus() {
+    const { path } = thisApp(); if (!Sill.mac.windowsAllowed || path === 'claude') return;
+    try { menusOf.set(path, await Sill.call('menus', { path })); } catch (e) { menusOf.set(path, e.message); }
+    if (section === 'apps' && thisApp().path === path && $('#menuFound')) $('#menuFound').innerHTML = menuList();
+  }
+  const foundMenus = () => {
+    const { path } = thisApp(), all = menusOf.get(path), q = menuWords.trim().toLowerCase(), have = new Set((S.apps[path]?.commands || []).map(c => c.join('\n')));
+    return Array.isArray(all) ? all.filter(c => !have.has(c.join('\n')) && (!q || c.join(' ').toLowerCase().includes(q))).sort((a, b) => q ? b.at(-1).toLowerCase().startsWith(q) - a.at(-1).toLowerCase().startsWith(q) : 0).slice(0, q ? 12 : 6) : [];
+  };
+  function menuList() {
+    const all = menusOf.get(thisApp().path); if (!all) return '<p class="row">Reading its menus…</p>';
+    if (typeof all === 'string') return `<div class="row"><span>${esc(all)}</span><button class="plain" data-menus>Try Again</button></div>`;
+    const f = foundMenus(); return f.length ? `<ul class="places">${f.map((c, i) => `<li><button data-add-menu="${i}">${esc(c.at(-1))}<small>${esc(c.slice(0, -1).join(', '))}</small></button></li>`).join('')}</ul>` : '<p class="row">No command by that name</p>';
+  }
+  const usageRequest = () => `My Mac app Sill can show my Claude usage in the notch. Please change my usage-bar mod so that, each time it learns new limits, it also writes them to "${Sill.claude.usageFile}" as JSON in exactly this shape:
+{"five_hour": {"used_percentage": 57, "resets_at": 1798380000}, "seven_day": {"used_percentage": 25, "resets_at": 1798800000}}
+used_percentage is 0 to 100 and resets_at is in Unix seconds. Leave out a limit you do not know. Write to a file named usage.new in the same folder first and then rename it, and change nothing else in that folder.`;
   const tileOf = id => { const [k, ...rest] = id.split(':'), own = rest.join(':'); return own ? { k, id: own } : { k }; };
   $('#onDesk').addEventListener('pointerdown', e => {
-    const tile = e.target.closest('.mini-island [data-tile]'); if (!tile || e.target.closest('.i-remove') || e.button) return;
+    const tile = e.target.closest('.mini-island [data-tile]'); if (!tile || section !== 'island' || S.island.show === 'app' || e.target.closest('.i-remove') || e.button) return;
     pulled = { key: tile.dataset.tile, over: tile.dataset.tile, moved: false }; $('#onDesk').setPointerCapture(e.pointerId); drawIsland(tile.closest('.mini-island'));
   });
   $('#onDesk').addEventListener('pointermove', e => {
@@ -136,17 +169,18 @@
     const over = document.elementsFromPoint(e.clientX, e.clientY).map(n => n.closest('.mini-island [data-tile]')).find(Boolean)?.dataset.tile;
     // Wait for the pointer to reach another tile, so two of different sizes do not keep trading places.
     if (!over || over === pulled.over) return; pulled.over = over; if (over === pulled.key) return;
-    const items = [...S.island.items], from = items.findIndex(t => Island.key(t) === pulled.key), to = items.findIndex(t => Island.key(t) === over);
-    items.splice(to, 0, items.splice(from, 1)[0]); S.island = { ...S.island, items }; pulled.moved = true; drawIsland($('.mini-island'));
+    const items = [...tilesNow()], from = items.findIndex(t => Island.key(t) === pulled.key), to = items.findIndex(t => Island.key(t) === over);
+    items.splice(to, 0, items.splice(from, 1)[0]); S.island = Island.withItems(S, items); pulled.moved = true; drawIsland($('.mini-island'));
     const under = document.elementsFromPoint(e.clientX, e.clientY).map(n => n.closest('.mini-island [data-tile]')).find(Boolean)?.dataset.tile; pulled.over = under || pulled.over;
   });
-  const letTileGo = () => { if (!pulled) return; const { moved } = pulled; pulled = null; if (moved) setTiles(S.island.items); else stage(); };
+  const letTileGo = () => { if (!pulled) return; const { moved } = pulled; pulled = null; if (moved) setTiles(tilesNow()); else stage(); };
   $('#onDesk').addEventListener('pointerup', letTileGo); $('#onDesk').addEventListener('pointercancel', letTileGo);
   function foundTiles() {
     const q = tileWords.trim().toLowerCase(); if (!q) return [];
-    const have = new Set(S.island.items.map(Island.key)), hit = n => n.toLowerCase().includes(q), first = n => n.toLowerCase().startsWith(q) ? 0 : 1, address = webAddress(tileWords.trim());
+    const have = new Set(tilesNow().map(Island.key)), hit = n => n.toLowerCase().includes(q), first = n => n.toLowerCase().startsWith(q) ? 0 : 1, address = webAddress(tileWords.trim());
     const out = [...everyApp.filter(a => hit(a.name)).map(a => ({ k: 'app', name: a.name, path: a.path })), ...S.links.filter(l => hit(l.name)).map(l => ({ k: 'link', name: l.name, url: l.url.includes('%s') ? new URL(l.url.replaceAll('%s', '')).origin : l.url }))].sort((a, b) => first(a.name) - first(b.name));
     if (address) out.push({ k: 'link', name: new URL(address).hostname.replace(/^www\./, ''), url: address });
+    if (section === 'apps') return out.filter(t => t.k === 'app').slice(0, 6);
     return out.filter(t => !have.has(Island.key(t))).slice(0, 6);
   }
   const foundList = () => { const found = foundTiles(); return tileWords.trim() ? found.length ? `<ul class="places">${found.map((t, i) => `<li><button data-add-tile="${i}">${esc(t.name)}<small>${t.k === 'app' ? 'App' : 'Website'}</small></button></li>`).join('')}</ul>` : '<p class="row">Nothing by that name, or it is already there</p>' : ''; };
@@ -221,13 +255,16 @@
       ? `<button class="card empty" data-photo><span class="slot">${icon('image', 24)}</span><span>Your Picture</span></button>`
       : card(`data-kind="${id}"`, k.name, thumb(id === draft.kind ? draft : { kind: id, colors: k.palettes[0], seed: k.seed, blur: 0, dim: 0, grain: 0 }), id === draft.kind)).join('');
     if (section === 'gadgets') html = Object.entries(GADGETS).map(([id, g]) => `<div class="pick${id === chosen ? ' chosen' : ''}"><button data-gadget="${id}" aria-pressed="${id === chosen}">${icon(id, 22)}<span>${g.name}</span></button><input type="checkbox" class="switch" data-set="on:${id}" aria-label="Show ${g.name}"${S.gadgets[id].on ? ' checked' : ''}></div>`).join('');
-    if (section === 'island') { const have = new Set(S.island.items.map(Island.key)), all = [...Object.keys(Island.TOOLS).filter(k => k !== 'lyrics' || Sill.lyricBar).map(k => ({ k })), ...Object.keys(Island.DOES).map(id => ({ k: 'do', id }))]; html = all.map(t => `<button class="adds" data-tool="${Island.key(t)}" aria-pressed="${have.has(Island.key(t))}">${icon(Island.glyph(t), 21)}<span>${Island.label(t)}</span><i>${icon(have.has(Island.key(t)) ? 'check' : 'plus', 11)}</i></button>`).join(''); }
+    if (section === 'apps' || (section === 'island' && S.island.show === 'app')) {
+      const apps = section === 'apps', now = apps ? thisApp().path : S.island.app?.path;
+      html = appsHere().map(a => `<button class="adds of-app" data-${apps ? 'app' : 'only'}="${esc(a.path)}" aria-pressed="${a.path === now}" title="${esc(a.name)}">${a.path === 'claude' ? `<span style="height:38px;display:grid;place-items:center">${icon('claude', 26)}</span>` : `<span class="app-icon" data-icon="${esc(a.path)}"></span>`}<span>${esc(a.name)}</span>${appGlow(a.path) ? `<i class="on-dot" style="--dot:${esc(appGlow(a.path))}"></i>` : ''}</button>`).join('');
+    } else if (section === 'island') { const have = new Set(tilesNow().map(Island.key)), all = [...Object.keys(Island.TOOLS).filter(k => k !== 'lyrics' || Sill.lyricBar).map(k => ({ k })), ...Object.keys(Island.DOES).map(id => ({ k: 'do', id }))]; html = all.map(t => `<button class="adds" data-tool="${Island.key(t)}" aria-pressed="${have.has(Island.key(t))}">${icon(Island.glyph(t), 21)}<span>${Island.label(t)}</span><i>${icon(have.has(Island.key(t)) ? 'check' : 'plus', 11)}</i></button>`).join(''); }
     if (section === 'folders') html = FOLDERS.map(c => { const key = `folder${c}${!!folderBase}`; if (!thumbs.has(key)) { const t = document.createElement('canvas'); t.width = t.height = 128; tint(t, c, ''); thumbs.set(key, t.toDataURL()); } return `<button class="tinted" data-folder-color="${c}" aria-label="Folder color ${c}" aria-pressed="${c === folder.color}"><img src="${thumbs.get(key)}" alt=""></button>`; }).join('');
     if (section === 'windows') { html = Object.entries(ZONES).map(([id, z]) => `<div class="zone${id === zone ? ' on' : ''}" data-over="${id}"><button data-zone="${id}">${zoneIcon(id)}<span>${z[0]}</span></button>${keyButton(id)}</div>`).join(''); }
     if (section === 'focus') html = running.map(a => `<div class="app"><span class="app-icon" data-icon="${esc(a.path)}"></span><span><b>${esc(a.name)}</b><small>${a.front ? 'In front' : a.hidden ? 'Hidden' : a.idle >= 1 ? `Not used for ${a.idle} min` : 'Open'}</small></span>${S.focus.keep.includes(a.bundle) ? `<button class="plain" data-unkeep="${esc(a.bundle)}">Always Shown</button>` : `<button class="plain" data-keep="${esc(a.bundle)}">Never Hide</button>${a.front ? '' : `<button class="plain" data-act="${a.hidden ? 'show' : 'hide'}" data-pid="${a.pid}">${a.hidden ? 'Show' : 'Hide'}</button>`}`}</div>`).join('');
     if (section === 'desktop' && plan) html = Object.entries(plan.counts).sort((x, y) => y[1] - x[1]).map(([name, n]) => `<div class="pick"><span class="count">${n}</span><span>${name}</span><input type="checkbox" class="switch" data-set="kind:${name}" aria-label="Sort ${name}"${skipped.has(name) ? '' : ' checked'}></div>`).join('');
     box.className = `strip strip-${section}`; box.hidden = !html;
-    if (box._html !== html) { const x = box.scrollLeft; box._html = html; box.innerHTML = html; box.scrollLeft = x; if (section === 'focus') dockIcons(box); }
+    if (box._html !== html) { const x = box.scrollLeft; box._html = html; box.innerHTML = html; box.scrollLeft = x; if (['focus', 'apps', 'island'].includes(section)) dockIcons(box); }
   }
 
   // ---- The controls on the right ----
@@ -283,12 +320,28 @@
         ${d.on ? '<button class="link" data-daynight-off>Turn Off</button>' : ''}${action('data-daynight', busy ? 'Preparing…' : d.on ? 'Update' : 'Turn On', busy)}`;
     },
     island() {
-      const a = S.island.alerts, notch = Sill.screens.some(s => s.notch);
-      return `<h1>Island</h1><p class="lead">Move the pointer ${notch ? 'into the camera notch' : 'to the top middle of the screen'} and your own control center opens. Drag its tiles to arrange them, and add more below.</p>
+      const a = S.island.alerts, i = S.island, notch = Sill.screens.some(s => s.notch), about = { all: 'Drag its tiles to arrange them, and add more below.', panel: 'A panel holds only what one job needs. Arrange it the same way.', app: 'The whole island belongs to one app. Pick it below, and choose its buttons under Apps.' };
+      return `<h1>Island</h1><p class="lead">Move the pointer ${notch ? 'into the camera notch' : 'to the top middle of the screen'} and it opens. ${about[i.show]}</p>
+        ${group(choice('island.show', 'Shows', i.show, [['all', 'Everything'], ['panel', 'Panel'], ['app', 'App']]), i.show === 'panel' ? row('Panel', `<select class="field" data-set="island.panel">${Object.entries(Island.PANELS).map(([id, p]) => `<option value="${id}"${id === i.panel ? ' selected' : ''}>${p.name}</option>`).join('')}</select>`) : '', i.show === 'panel' && i.panels[i.panel] ? '<div class="row"><span>Your Changes</span><button class="plain" data-panel-reset>Start Over</button></div>' : '', toggle('island.search', 'Search Bar', i.search, 'Always in the same place'))}
         ${group(toggle('island.on', notch ? 'Open at the Notch' : 'Open at the Top Edge', S.island.on), choice('island.wait', 'Opens', S.island.wait, [['quick', 'At Once'], ['slow', 'After a Rest']]), `<div class="row"><span>Shortcut</span>${keyButton('island')}</div>`)}
-        <h2>Add an App or Website</h2><div class="group"><div class="row find"><div><input id="tileWords" type="text" value="${esc(tileWords)}" placeholder="LINE, Notes, example.com" aria-label="Find an app or type an address" autocomplete="off" spellcheck="false"></div></div><div id="tileFound">${foundList()}</div><div class="row"><span>Folder</span><button class="plain" data-tile-folder>Choose…</button></div></div>
+        ${i.show === 'app' ? '' : `<h2>Add an App or Website</h2><div class="group"><div class="row find"><div><input id="tileWords" type="text" value="${esc(tileWords)}" placeholder="LINE, Notes, example.com" aria-label="Find an app or type an address" autocomplete="off" spellcheck="false"></div></div><div id="tileFound">${foundList()}</div><div class="row"><span>Folder</span><button class="plain" data-tile-folder>Choose…</button></div></div>`}
         <h2>Alerts</h2>${group(toggle('alert:badges', 'New Messages', a.badges, Sill.mac.windowsAllowed ? 'From the numbers on Dock icons' : 'Needs Accessibility, under Windows'), toggle('alert:events', 'Upcoming Events', a.events, 'Ten minutes before'), toggle('alert:power', 'Battery and Charging', a.power), toggle('alert:music', 'Song Changes', a.music))}
         <p class="note">macOS keeps the text of other apps’ notifications private, so Sill shows how many are new.</p>${action('data-island', 'Open the Island')}`;
+    },
+    apps() {
+      const { path, name } = thisApp(), mine = S.apps[path] || {}, c = S.claude, real = path !== 'claude', shown = S.island.items.some(t => t.path === path), only = S.island.show === 'app' && S.island.app?.path === path;
+      const glowRow = (id, colorId, label, on, color, note) => `<div class="row"><span>${label}<small>${note}</small></span><span class="pair"><input type="color" data-set="${colorId}" value="${esc(color)}" aria-label="Color: ${label}"><input type="checkbox" class="switch" data-set="${id}" aria-label="${label}"${on ? ' checked' : ''}></span></div>`;
+      const place = `<h2>In the Island</h2>${group(real ? `<div class="row"><span>${shown ? 'On the Full Board' : 'Not on the Full Board'}</span><button class="plain" data-app-tile>${shown ? 'Remove' : 'Add'}</button></div>` : '', `<div class="row"><span>${only ? 'The Island Shows Only This' : 'Make the Island Only This'}</span><button class="plain" data-app-only>${only ? 'Undo' : 'Use'}</button></div>`)}`;
+      const buttons = !real ? '' : `<h2>Buttons</h2>${!Sill.mac.windowsAllowed ? `<div class="ask"><p>Any command in ${esc(name)}’s menus can be a button. macOS needs your permission for that first.</p><button class="plain" data-allow>Allow…</button></div>` : `${mine.commands?.length ? group(...mine.commands.map((m, i) => `<div class="row"><span>${esc(m.at(-1))}<small>${esc(m.slice(0, -1).join(', '))}</small></span><button class="plain square" data-drop-menu="${i}" aria-label="Remove ${esc(m.at(-1))}">${icon('x', 14)}</button></div>`)) : ''}<div class="group"><div class="row find"><div><input id="menuWords" type="text" value="${esc(menuWords)}" placeholder="Find a command" aria-label="Find a command in the menus of ${esc(name)}" autocomplete="off" spellcheck="false"></div></div><div id="menuFound">${menuList()}</div></div>`}`;
+      const another = `<h2>Another App</h2><div class="group"><div class="row find"><div><input id="tileWords" type="text" value="${esc(tileWords)}" placeholder="Find an app" aria-label="Find an app" autocomplete="off" spellcheck="false"></div></div><div id="tileFound">${foundList()}</div></div>`;
+      if (isClaude(path)) return `<h1>Claude</h1><p class="lead">The island glows when Claude Code is done or needs you, and shows how much you have used.</p>
+        ${c.on ? `${group(glowRow('claude.doneGlow', 'claude.doneColor', 'When It Is Done', c.doneGlow, c.doneColor, 'Finished your prompt'), glowRow('claude.askGlow', 'claude.askColor', 'When It Needs You', c.askGlow, c.askColor, 'Until you answer'), choice('claude.stay', 'Stays', c.stay, [['seen', 'Until I Look'], ['brief', '6 Sec']]), toggle('claude.words', 'Say It in Words Too', c.words, 'A line under the notch'), '<div class="row"><span>Try It</span><span class="pair"><button class="plain" data-try="doneColor">Done</button><button class="plain" data-try="askColor">Needs You</button></span></div>')}
+        <h2>Usage Limits</h2>${group(toggle('line', 'From the Terminal', c.line, 'Uses Claude Code’s status line'), '<div class="row"><span>From Your Usage Bar<small>Paste this into Claude Code</small></span><button class="plain" data-ask-claude>Copy</button></div>')}<p class="note">Context works right away. Claude Code tells the 5-hour and weekly limits only to its status line and to mods, so choose one of these.</p>` : '<p class="note">Connect adds a few lines to Claude Code’s own settings, so it tells Sill when it starts, asks or finishes. Your prompts stay on this Mac. Disconnect takes the lines out again.</p>'}
+        ${place}${buttons}<p class="note">Works with Claude Code in the terminal, the Code tab of the Claude app and editors. Ordinary Claude chats cannot tell other apps anything.</p>${another}
+        ${c.on ? '<button class="link" data-claude-off>Disconnect</button>' : action('data-claude-on', 'Connect Claude Code')}`;
+      return `<h1>${esc(name)}</h1><p class="lead">Choose what ${esc(name)} gets in your island.</p>
+        ${group(glowRow('app.glow', 'app.color', 'Glow for Something New', !!mine.glow, mine.color || NEWS, Sill.mac.windowsAllowed ? 'From the number on its Dock icon' : 'Needs Accessibility, under Windows'), '<div class="row"><span>Try It</span><button class="plain" data-try="app">Show</button></div>')}
+        ${place}${buttons}${another}`;
     },
     panel() {
       return `<h1>Side Panel</h1>${group(choice('panelSide', 'Edge', S.panelSide, [['left', 'Left'], ['right', 'Right']]), toggle('panelEdge', 'Open at Screen Edge', S.panelEdge, 'Rest the pointer on the edge'), toggle('panelKey', 'Open with a Shortcut', S.panelKey), S.panelKey ? `<div class="row"><span>Shortcut</span>${keyButton('panel')}</div>` : '')}
@@ -373,6 +426,9 @@
     if (a === 'bg') { draft[b] = number; stage(); if (final) strip(); return; }
     if (a === 'mac') { Sill.mac[b] = number; stage(); if (final) { clearTimeout(macTimer); attempt(() => Sill.call('mac', { changes: { [b]: number } })); } return; }
     if (id === 'minutes') { minutes = number; return; }
+    if (id === 'app.glow' || id === 'app.color') { if (final) setApp({ [b]: raw }); return; }
+    if (id === 'line') { attempt(() => Sill.call('claudeLine', { on: raw })).then(() => { $('#inspector')._html = ''; controls(); }); return; }
+    if (id === 'island.show' && raw === 'app' && !S.island.app) { Sill.patch({ island: { ...S.island, show: 'app', app: appsHere()[Sill.lyricBar ? 1 : 0] } }); return; }
     if (id.startsWith('alert:')) { Sill.patch({ island: { ...S.island, alerts: { ...S.island.alerts, [id.slice(6)]: raw } } }); return; }
     if (id.startsWith('kind:')) { raw ? skipped.delete(id.slice(5)) : skipped.add(id.slice(5)); return; }
     if (id === 'login') { attempt(() => Sill.call('loginItem', { on: raw })).then(() => controls()); return; }
@@ -390,6 +446,7 @@
 
   document.addEventListener('input', e => {
     const t = e.target;
+    if (t.id === 'menuWords') { menuWords = t.value; $('#menuFound').innerHTML = menuList(); return; }
     if (t.id === 'tileWords') { tileWords = t.value; $('#tileFound').innerHTML = foundList(); return; }
     if ('folderPick' in t.dataset) { folder.color = t.value; drawFolder(); return; }
     if ('folderMark' in t.dataset) { folder.mark = [...t.value.trim()].slice(0, 2).join(''); drawFolder(); return; }
@@ -431,11 +488,27 @@
   });
   document.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b || b.closest('[inert]')) return; const d = b.dataset;
-    if (d.section) { section = d.section; nav(); $('#inspector').scrollTop = 0; document.body.dataset.section = section; all(); if (section === 'focus') loadRunning(); if (section === 'island') { attempt(async () => { everyApp = await Sill.call('apps'); await Promise.allSettled([Gadgets.loadStats(), Gadgets.loadAgenda(), Gadgets.loadWeather(S)]); if (section === 'island') stage(); }); } }
-    else if (d.untile) setTiles(S.island.items.filter(t => Island.key(t) !== d.untile));
-    else if (d.tool) setTiles(S.island.items.some(t => Island.key(t) === d.tool) ? S.island.items.filter(t => Island.key(t) !== d.tool) : [...S.island.items, tileOf(d.tool)]);
-    else if (d.addTile) { const t = foundTiles()[d.addTile]; tileWords = ''; document.activeElement.blur(); $('#inspector')._html = ''; setTiles([...S.island.items, t]); toast(`${t.name} added`); }
-    else if ('tileFolder' in d) { const f = await attempt(() => Sill.call('pickFolder')); if (f) setTiles([...S.island.items.filter(t => t.path !== f.path), { k: 'folder', name: f.name, path: f.path }]); }
+    if (d.section) { section = d.section; nav(); $('#inspector').scrollTop = 0; document.body.dataset.section = section; all(); if (section === 'focus') loadRunning(); if (section === 'apps') loadMenus(); if (section === 'island' || section === 'apps') { attempt(async () => { everyApp = await Sill.call('apps'); await Promise.allSettled([Gadgets.loadStats(), Gadgets.loadAgenda(), Gadgets.loadWeather(S)]); if (section === 'island' || section === 'apps') stage(); }); } }
+    else if (d.untile) setTiles(tilesNow().filter(t => Island.key(t) !== d.untile));
+    else if (d.tool) setTiles(tilesNow().some(t => Island.key(t) === d.tool) ? tilesNow().filter(t => Island.key(t) !== d.tool) : [...tilesNow(), tileOf(d.tool)]);
+    else if (d.app) { appPath = d.app; menuWords = tileWords = ''; $('#inspector').scrollTop = 0; all(); loadMenus(); }
+    else if (d.only) Sill.patch({ island: { ...S.island, app: appsHere().find(a => a.path === d.only) } });
+    else if ('panelReset' in d) { const panels = { ...S.island.panels }; delete panels[S.island.panel]; Sill.patch({ island: { ...S.island, panels } }); }
+    else if ('appTile' in d) { const a = thisApp(), items = S.island.items; Sill.patch({ island: { ...S.island, items: items.some(t => t.path === a.path) ? items.filter(t => t.path !== a.path) : [...items, { k: 'app', name: a.name, path: a.path }] } }); }
+    else if ('appOnly' in d) { const a = thisApp(), only = S.island.show === 'app' && S.island.app?.path === a.path; Sill.patch({ island: { ...S.island, show: only ? 'all' : 'app', app: a } }); }
+    else if ('menus' in d) { menusOf.delete(thisApp().path); $('#menuFound').innerHTML = menuList(); loadMenus(); }
+    else if (d.addMenu) { const m = foundMenus()[d.addMenu]; menuWords = ''; document.activeElement.blur(); $('#inspector')._html = ''; setApp({ commands: [...(S.apps[thisApp().path]?.commands || []), m] }); toast(`${m.at(-1)} added`); }
+    else if (d.dropMenu) setApp({ commands: S.apps[thisApp().path].commands.filter((_, i) => i !== +d.dropMenu) });
+    else if (d.try) attempt(() => Sill.call('tryGlow', { color: d.try === 'app' ? S.apps[thisApp().path]?.color || NEWS : S.claude[d.try] }));
+    else if ('claudeOn' in d) attempt(async () => {
+      await Sill.call('claudeConnect', { on: true }); toast('Claude Code is connected');
+      if (!S.island.items.some(t => t.k === 'claude')) Sill.patch({ island: { ...S.island, items: [{ k: 'claude' }, ...S.island.items] } });
+    });
+    else if ('claudeOff' in d) attempt(async () => { await Sill.call('claudeConnect', { on: false }); toast('Claude Code is disconnected'); });
+    else if ('askClaude' in d) attempt(async () => { await Sill.call('copy', { text: usageRequest() }); toast('Copied. Paste it into Claude Code'); });
+    else if (d.addTile && section === 'apps') { const a = foundTiles()[d.addTile]; tileWords = menuWords = ''; document.activeElement.blur(); $('#inspector')._html = ''; appPath = a.path; if (!appsHere().some(x => x.path === a.path)) Sill.patch({ apps: { ...S.apps, [a.path]: { name: a.name } } }); $('#inspector').scrollTop = 0; all(); loadMenus(); }
+    else if (d.addTile) { const t = foundTiles()[d.addTile]; tileWords = ''; document.activeElement.blur(); $('#inspector')._html = ''; setTiles([...tilesNow(), t]); toast(`${t.name} added`); }
+    else if ('tileFolder' in d) { const f = await attempt(() => Sill.call('pickFolder')); if (f) setTiles([...tilesNow().filter(t => t.path !== f.path), { k: 'folder', name: f.name, path: f.path }]); }
     else if ('island' in d) attempt(() => Sill.call('island', { focus: true }));
     else if (d.look) { lookId = d.look; all(); }
     else if ('use' in d) working(useLook);
@@ -533,19 +606,19 @@
   $('#strip').addEventListener('pointerover', e => { const z = e.target.closest('[data-over]'); if (z && (z.dataset.over !== zone || arrangement)) { zone = z.dataset.over; arrangement = null; $$('[data-over]', $('#strip')).forEach(b => b.classList.toggle('on', b === z)); $('#strip')._html = ''; stage(); } });
   $('#inspector').addEventListener('pointerover', e => { const w = e.target.closest('[data-arrangement]'); if (w && w.dataset.arrangement !== arrangement) { arrangement = w.dataset.arrangement; stage(); } });
   let could = Sill.mac.windowsAllowed;
-  Sill.on('mac', mac => { if (mac.windowsAllowed && !could) toast('Sill can move windows now'); could = mac.windowsAllowed; });
-  Sill.on('state', all); Sill.on('mac', all); Sill.on('screens', all);
+  Sill.on('mac', mac => { if (mac.windowsAllowed && !could) { toast('Sill can move windows now'); if (section === 'apps') loadMenus(); } could = mac.windowsAllowed; });
+  Sill.on('state', all); Sill.on('claude', () => { if (section === 'apps' || section === 'island') stage(); }); Sill.on('mac', all); Sill.on('screens', all);
   new ResizeObserver(stage).observe($('#stageArea'));
   const playing = () => S.gadgets.music.on ? Gadgets.loadTrack().catch(() => {}) : null;
   setInterval(async () => { if (document.hidden) return; await playing(); stage(); if (section === 'focus') loadRunning(); }, 5000);
   await document.fonts.ready;
   document.body.dataset.section = section; nav(); all();
-  if (S.seen !== '2.6') {
+  if (S.seen !== '2.7') {
     const first = !Object.keys(Sill.saved).length;
     const lines = first ? [['looks', 'Start with a look', 'It changes the background, gadgets and colors together.'], ['panel', 'Press ⌥ Space anywhere', 'Search apps, windows and files, or do a quick sum.'], ['windows', 'Snap windows with ⌃⌥ and the arrow keys', 'macOS asks for permission the first time.'], ['restore', 'Changed your mind?', 'Restore Mac puts your original settings back.']]
-      : [['island', 'Island, a control center in the notch', 'Move the pointer into the camera notch to open it.'], ['app', 'Make it your own', 'Add apps, a calculator, music, LyricBar and more. Drag the tiles to arrange them.'], ['shelf', 'A shelf for files', 'Drag files into the notch, then drag them out wherever you need them.'], ['bell', 'Short alerts under the notch', 'New messages, low battery, timers and what is coming up.']];
-    const box = $('#news'); box.innerHTML = `<h1>${first ? 'Welcome to Sill' : 'New in Sill 2.6'}</h1><ul>${lines.map(([g, title, text]) => `<li>${icon(g, 22)}<div><b>${title}</b><p>${text}</p></div></li>`).join('')}</ul><form method="dialog"><button class="main">${first ? 'Choose a Look' : 'Continue'}</button></form>`;
-    box.addEventListener('close', () => Sill.patch({ seen: '2.6' })); box.showModal();
+      : [['apps', 'Every app has its own page', 'Under Apps, choose the buttons and the glow each one gets.'], ['claude', 'Claude lights up the notch', 'Green when Claude Code is done, orange when it needs you, with your usage at the top.'], ['island', 'The island is yours', 'Show everything, a panel for one job, or a single app.'], ['search', 'Search stays in one place', 'Type right in the island. Nothing moves around it.']];
+    const box = $('#news'); box.innerHTML = `<h1>${first ? 'Welcome to Sill' : 'New in Sill 2.7'}</h1><ul>${lines.map(([g, title, text]) => `<li>${icon(g, 22)}<div><b>${title}</b><p>${text}</p></div></li>`).join('')}</ul><form method="dialog"><button class="main">${first ? 'Choose a Look' : 'Continue'}</button></form>`;
+    box.addEventListener('close', () => Sill.patch({ seen: '2.7' })); box.showModal();
   } guessCity().then(weather);
   Gadgets.loadStats().then(stage).catch(() => {});
   // Opened with --look: apply it straight away.

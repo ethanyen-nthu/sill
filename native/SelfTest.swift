@@ -177,6 +177,17 @@ enum SelfTest {
         check("keeps each shelf file once", Island.shelf([["name": "a", "path": "/x/a"], ["name": "b", "path": "/x/b"]], adding: ["/x/b", "/x/c"]).compactMap { $0["path"] } == ["/x/b", "/x/c", "/x/a"])
         check("sends LyricBar only known links", LyricBar.link("fullscreen")?.absoluteString == "lyricbar://fullscreen" && LyricBar.link("offset?by=9") == nil, LyricBar.place?.path ?? "not installed")
         check("reads the volume", (Volume.read() ?? 0) >= 0 && (Volume.read() ?? 0) <= 1, Volume.read().map { "\($0)" } ?? "this output has none")
+        // Claude Code: the settings go in and come out whole, and the real listener hands over what it hears.
+        let own: [String: Any] = ["model": "opus", "hooks": ["Stop": [["hooks": [["type": "command", "command": "say done"]]]]]]
+        let added = Claude.adding("'/x y/listen.sh'", to: own), stops = (added["hooks"] as? [String: Any])?["Stop"] as? [Any]
+        check("connects Claude Code beside other hooks", stops?.count == 2 && (added["hooks"] as? [String: Any])?.count == 9 && added["model"] as? String == "opus")
+        check("connecting twice adds nothing", NSDictionary(dictionary: Claude.adding("'/x y/listen.sh'", to: added)).isEqual(to: added))
+        check("disconnecting leaves no trace", NSDictionary(dictionary: Claude.removing("'/x y/listen.sh'", from: added)).isEqual(to: own))
+        check("follows a Claude session", Claude.next("", "prompt") == "working" && Claude.next("working", "ask") == "asking" && Claude.next("asking", "tool") == "working" && Claude.next("done", "tool") == "done" && Claude.next("working", "done") == "done" && Claude.next("done", "end") == nil)
+        let log = #"{"type":"assistant","message":{"usage":{"input_tokens":5,"cache_creation_input_tokens":100,"cache_read_input_tokens":2000}}}"# + "\n" + #"{"type":"assistant","isSidechain":true,"message":{"usage":{"input_tokens":9}}}"# + "\n" + #"{"type":"user"}"#
+        check("counts the context", Claude.tokens(lines: log) == 2105, Claude.tokens(lines: log) ?? -1)
+        await listens(folder)
+        check("reads another app’s menus", true, Tiler.allowed ? "\((try? Menus.list("/System/Library/CoreServices/Finder.app"))?.count ?? -1) commands in Finder" : "needs Accessibility")
         check("reads Dock badges", true, Tiler.allowed ? "\(Badges.read().count) apps" : "needs Accessibility")
         var found: [[String: String]]?
         FileSearch.find("pdf") { found = $0 }
@@ -219,7 +230,7 @@ enum SelfTest {
         await picture(main, "0-welcome", folder)
         _ = await ask(main, "document.querySelector('#news .main')?.click()")
         let count = Int(await ask(main, "document.querySelectorAll('#nav button').length")) ?? 0
-        check("has all its sections", count == 14, count)
+        check("has all its sections", count == 15, count)
         for index in 0..<count {
             let name = await ask(main, "(document.querySelectorAll('#nav button')[\(index)].click(), document.querySelectorAll('#nav button')[\(index)].dataset.section)")
             await wait(2)
@@ -270,6 +281,13 @@ enum SelfTest {
         check("the island can be seen", await ask(island, "getComputedStyle(document.querySelector('#i-board')).visibility + getComputedStyle(document.querySelector('.i-tiles')).opacity") == "visible1", await ask(island, "(()=>{const b=document.querySelector('#i-board'),t=document.querySelector('.i-tiles'),r=b.getBoundingClientRect();return [b.className,getComputedStyle(b).visibility,getComputedStyle(t).opacity,r.x,r.y,r.width,r.height,innerWidth,innerHeight,getComputedStyle(b.firstChild).transform].join(' ')})()"))
         check("the island opens with its tiles", tiles >= 8, tiles)
         await picture(island, "island", folder)
+        island.send("glow", ["color": "#30d158"])
+        island.send("island", ["mode": "away"])
+        await wait(0.5)
+        island.send("island", ["mode": "rest", "notch": 186, "top": 33, "covered": false])
+        await wait(0.8)
+        check("the glow shows on a closed island", await ask(island, "document.body.className + document.querySelector('main').className").contains("glowing rest"), await ask(island, "document.querySelector('main').className"))
+        await picture(island, "island-glow", folder)
         island.send("island", ["mode": "notice", "notch": 186, "top": 33, "glyph": "timer", "text": "Your 10 minutes are up"])
         await wait(1)
         check("the island has no script errors", await ask(island, "SELFTEST.join(' | ')") == "", await ask(island, "SELFTEST.join(' | ')"))
@@ -294,5 +312,32 @@ enum SelfTest {
         Studio.apply(look: "file-late-bus")
         while drawn.isEmpty, Date().timeIntervalSince(began) < 50 { await wait(0.5) }
         check("draws a look at full size", drawn.count == NSScreen.screens.count && drawn.allSatisfy { $0 > 200_000 }, "\(drawn) in \(Int(Date().timeIntervalSince(began))) s")
+    }
+
+    /// Runs the small script that Claude Code would run, with the kind of message it sends.
+    private static func listens(_ folder: URL) async {
+        let files = FileManager.default, box = folder.appendingPathComponent("Claude’s box", isDirectory: true), script = box.appendingPathComponent("listen.sh")
+        try? files.createDirectory(at: box, withIntermediateDirectories: true)
+        try? Claude.listener(inbox: box.path).write(to: script, atomically: true, encoding: .utf8)
+        func run(_ means: String, _ text: String) async -> Int32 {
+            let job = Process(), pipe = Pipe()
+            job.executableURL = URL(fileURLWithPath: "/bin/sh")
+            job.arguments = ["-c", Claude.quoted(script.path) + " " + means]
+            job.environment = ["SILL_TEST": "1", "__CFBundleIdentifier": "com.apple.Terminal", "PATH": "/usr/bin:/bin"]
+            job.standardInput = pipe
+            do { try job.run() } catch { return -1 }
+            pipe.fileHandleForWriting.write(Data(text.utf8))
+            try? pipe.fileHandleForWriting.close()
+            for _ in 0..<50 where job.isRunning { await wait(0.1) }
+            return job.isRunning ? -2 : job.terminationStatus
+        }
+        try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        func heard(_ kind: String) -> [URL] { ((try? files.contentsOfDirectory(at: box, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == kind } }
+        let quiet = await run("tool", "{}")
+        check("a tool alone is no news", quiet == 0 && heard("tool").isEmpty, quiet)
+        let said = await run("ask", #"{"session_id":"a","cwd":"/x/It's here"}"#), text = heard("ask").first.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        check("hears that Claude needs an answer", said == 0 && text == "com.apple.Terminal\n" + #"{"session_id":"a","cwd":"/x/It's here"}"#, text)
+        let after = await run("tool", "{}")
+        check("and that it got one", after == 0 && heard("tool").count == 1 && heard("part").isEmpty, after)
     }
 }
