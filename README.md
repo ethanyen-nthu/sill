@@ -36,6 +36,8 @@
 
 Pictures are drawn from the app's own screens with sample data.
 
+![The island open under the notch, with music, volume, a timer, a calculator, a file shelf and apps](docs/island.webp)
+
 ## Install
 
 Sill needs macOS 13 or later, on Apple silicon or Intel.
@@ -60,7 +62,7 @@ Each one is asked for only when you use the feature.
 
 | macOS asks about | For |
 | --- | --- |
-| Accessibility | Listing and moving other apps' windows |
+| Accessibility | Listing and moving other apps' windows, and the numbers on Dock icons |
 | Desktop, Documents and Downloads | Finding files there, and tidying your desktop |
 | Calendar | The Up Next gadget |
 | System Events | Switching light and dark mode |
@@ -102,6 +104,7 @@ Choose **Restore Mac**, quit Sill from its menu bar icon, then delete the app an
 - macOS sets a background for one Space at a time, so Sill applies it to each Space as you visit it.
 - Apple's moving and time-of-day wallpapers may need choosing again after **Restore Mac**.
 - Dimming takes a rest while an app is in full screen, because macOS lets nothing sit behind it there.
+- macOS keeps other apps' notifications private. The island can tell you how many are new, from the numbers on Dock icons, but not what they say.
 - Gadgets stay on the main display.
 - macOS shows Sill only the windows on the current Space.
 
