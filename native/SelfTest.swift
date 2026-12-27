@@ -230,7 +230,7 @@ enum SelfTest {
         await picture(main, "0-welcome", folder)
         _ = await ask(main, "document.querySelector('#news .main')?.click()")
         let count = Int(await ask(main, "document.querySelectorAll('#nav button').length")) ?? 0
-        check("has all its sections", count == 14, count)
+        check("has all its sections", count == 15, count)
         for index in 0..<count {
             let name = await ask(main, "(document.querySelectorAll('#nav button')[\(index)].click(), document.querySelectorAll('#nav button')[\(index)].dataset.section)")
             await wait(2)
@@ -282,6 +282,8 @@ enum SelfTest {
         check("the island opens with its tiles", tiles >= 8, tiles)
         await picture(island, "island", folder)
         island.send("glow", ["color": "#30d158"])
+        island.send("island", ["mode": "away"])
+        await wait(0.5)
         island.send("island", ["mode": "rest", "notch": 186, "top": 33, "covered": false])
         await wait(0.8)
         check("the glow shows on a closed island", await ask(island, "document.body.className + document.querySelector('main').className").contains("glowing rest"), await ask(island, "document.querySelector('main').className"))
