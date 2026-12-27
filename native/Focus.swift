@@ -90,7 +90,7 @@ enum Focus {
                 let end = Date().addingTimeInterval(minutes * 60)
                 ends = end
                 let timer = Timer(fire: end, interval: 0, repeats: false) { _ in
-                    MainActor.assumeIsolated { NSSound(named: "Glass")?.play(); set(false) }
+                    MainActor.assumeIsolated { NSSound(named: "Glass")?.play(); set(false); App.shared.island?.notice("focus", "Focus is over") }
                 }
                 RunLoop.main.add(timer, forMode: .common)
                 endTimer = timer

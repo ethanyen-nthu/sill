@@ -200,6 +200,7 @@ enum Hotkeys {
             } else if let key { add(key, modifiers, action) }
         }
         if state["panelKey"] as? Bool ?? true { bind("panel", kVK_Space, optionKey) { App.shared.panel?.toggle() } }
+        bind("island", nil, 0) { App.shared.island?.toggle() }
         bind("clean", nil, 0) { CleanDesktop.toggle() }
         bind("focus", nil, 0) { Focus.set(!Focus.on) }
         bind("hideOthers", nil, 0) { Focus.hideOthers() }

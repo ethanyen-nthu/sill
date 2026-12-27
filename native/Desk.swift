@@ -40,7 +40,7 @@ final class Desk {
 
     func layout() { for (id, host) in hosts { position(id, host) } }
 
-    func broadcast(_ event: String, _ payload: Any) { for host in hosts.values { host.send(event, payload) } }
+    func broadcast(_ event: String, _ payload: Any, except sender: WebHost?) { for host in hosts.values where host !== sender { host.send(event, payload) } }
 
     private func open(_ id: String) {
         let host = WebHost(page: "gadget.html", id: id, clear: true)
@@ -125,7 +125,7 @@ final class Desk {
 /// The panel that slides in from the edge of the screen.
 @MainActor
 final class SidePanel: NSObject, NSWindowDelegate {
-    private let host = WebHost(page: "panel.html", id: "panel", clear: true)
+    let host = WebHost(page: "panel.html", id: "panel", clear: true)
     private let window = QuietPanel(size: NSSize(width: 356, height: 700))
     private var timer: Timer?
     private var visible = false
@@ -150,8 +150,6 @@ final class SidePanel: NSObject, NSWindowDelegate {
     }
 
     private var onLeft: Bool { Store.shared.state["panelSide"] as? String == "left" }
-
-    func send(_ event: String, _ payload: Any) { host.send(event, payload) }
 
     func toggle() { if visible { hide() } else { show(edge: false) } }
 

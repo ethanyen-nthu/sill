@@ -18,7 +18,7 @@ const Sill = (() => {
     },
     answer(id, ok, value) { const w = waiting.get(id); waiting.delete(id); if (w) ok ? w.resolve(value) : w.reject(new Error(value)); },
     on(event, run) { (listeners[event] ||= []).push(run); },
-    emit(event, value) { (listeners[event] || []).forEach(run => run(value)); },
+    emit(event, value) { for (const run of listeners[event] || []) try { run(value); } catch (e) { reportError(e); } },
     receive(event, value) {
       if (event === 'state') Object.assign(api.state, value);
       if (event === 'mac') api.mac = value;
@@ -35,7 +35,9 @@ const Sill = (() => {
       api.state = { ...copy(DEFAULTS), ...first.state };
       // Settings saved by an older version may miss newer parts, so each group is filled in from the defaults.
       for (const [key, value] of Object.entries(DEFAULTS)) if (value && typeof value === 'object' && !Array.isArray(value)) api.state[key] = { ...copy(value), ...api.state[key] };
-      api.screens = first.screens; api.mac = first.mac; api.dock = first.dock || []; api.shared = first.looks || []; api.wanted = first.wanted || null; api.version = first.version || '';
+      api.screens = first.screens; api.mac = first.mac; api.dock = first.dock || []; api.shared = first.looks || []; api.wanted = first.wanted || null; api.version = first.version || ''; api.lyricBar = first.lyricBar || '';
+      if (first.state.island?.on == null) api.state.island.on = api.screens.some(s => s.notch);
+      if (!api.state.island.items) api.state.island.items = firstTiles(api);
     },
   };
   return api;
@@ -61,7 +63,8 @@ const DEFAULTS = {
   dayNight: { on: false, day: 'dunes', night: 'sea', dayAt: '07:00', nightAt: '18:00' },
   keys: {}, workspaces: [], clipboard: false, seen: '', fresh: 'off', filesAsked: false,
   focus: { hide: true, dim: true, clean: false, level: 0.45, idle: 0, keep: [] },
-  habits: [{ name: 'Read', days: [] }, { name: 'Exercise', days: [] }], breaks: { on: false, every: 30, length: 30, wait: true }, standBy: { after: 0 },
+  habits: [{ name: 'Read', days: [] }, { name: 'Exercise', days: [] }], breaks: { on: false, every: 30, length: 30, wait: true }, standBy: { after: 0 }, shelf: [],
+  island: { on: false, wait: 'quick', alerts: { badges: true, power: true, events: true, music: false }, items: null },
   swatches: [], engine: 'google', links: [{ name: 'YouTube', url: 'https://www.youtube.com/results?search_query=%s' }, { name: 'Wikipedia', url: 'https://en.wikipedia.org/w/index.php?search=%s' }, { name: 'GitHub', url: 'https://github.com/search?q=%s' }],
   notes: '', todos: [], pins: [], folders: [], myLooks: [],
   everySpace: true, gadgetsHidden: false, panelSide: 'right', panelEdge: true, panelKey: true,
@@ -256,3 +259,10 @@ function lineUp(card, others, area, reach = 7, gap = 14) {
   const [dx, atX] = near(x) || [0, null], [dy, atY] = near(y) || [0, null];
   return { dx, dy, atX, atY };
 }
+
+// What the island starts with: the tools most people reach for, then their own apps.
+const firstTiles = api => {
+  const apps = (api.state.pins.length ? api.state.pins : api.dock).filter(a => a.path !== api.lyricBar).slice(0, 8).map(a => ({ k: 'app', name: a.name, path: a.path })), room = api.lyricBar ? 2 : 5;
+  const quick = ['focus', 'dark', 'color', 'standby', 'awake'].slice(0, room).map(id => ({ k: 'do', id }));
+  return [{ k: 'music' }, { k: 'volume' }, { k: 'timer' }, { k: 'calc' }, ...(api.lyricBar ? [{ k: 'lyrics' }] : []), ...quick, { k: 'shelf' }, { k: 'do', id: 'hideOthers' }, ...apps];
+};

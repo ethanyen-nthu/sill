@@ -58,7 +58,7 @@ enum Stats {
         return 1 - Double(free) / Double(total)
     }
 
-    private static func battery() -> (Double, Bool)? {
+    static func battery() -> (Double, Bool)? {
         guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
         for source in list {

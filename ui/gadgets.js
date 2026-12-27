@@ -164,5 +164,5 @@ const Gadgets = (() => {
   function setVolume(value) { volume = value; if (sound) sound.gain.gain.setTargetAtTime(value, sound.audio.currentTime, .05); }
   async function loadStats() { stats = await Sill.call('stats'); }
   function turnMonth(by) { month = by ? month + by : 0; }
-  return { render, time, glance, turnMonth, loadWeather, loadStats, loadAgenda, loadTrack, loadFrame, toggleSound, setVolume, findPlaces };
+  return { render, time, glance, turnMonth, loadWeather, loadStats, loadAgenda, loadTrack, loadFrame, toggleSound, setVolume, findPlaces, kinds: weatherKinds, facts: () => ({ forecast, agenda, track, stats }) };
 })();

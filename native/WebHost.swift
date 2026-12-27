@@ -5,6 +5,81 @@ import WebKit
 /// Lets the first click on a gadget count, even when another app is in front.
 final class ClickThroughWebView: WKWebView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    // MARK: Files in and out, for the island's shelf
+
+    /// Set on a page that takes files.
+    var takesFiles: (([String]) -> Void)? { didSet { if takesFiles != nil { registerForDraggedTypes([.fileURL]) } } }
+    var dragging: ((Bool) -> Void)? {
+        didSet {
+            source.ended = { [weak self] in
+                self?.letGo()
+                self?.dragging?(false)
+            }
+        }
+    }
+
+    /// WebKit never saw the button go up, because the drag took over. It hears so afterwards: any sooner spoils the drag.
+    /// The spot is far outside the page, so it does not count as a click on the file.
+    private func letGo() {
+        guard let window, let up = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: -500, y: -500), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0) else { return }
+        super.mouseUp(with: up)
+    }
+
+    /// The file under the pointer. A drag that starts on it carries the real file.
+    var dragFile: String?
+    private var pressed: NSEvent?
+    private let source = FileSource()
+
+    private func files(_ info: NSDraggingInfo) -> [String] {
+        // Something dragged off the shelf is not a new file.
+        guard takesFiles != nil, info.draggingSource as? FileSource !== source else { return [] }
+        let found = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return found.map { $0.path }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard takesFiles != nil else { return super.draggingEntered(sender) }
+        return files(sender).isEmpty ? [] : .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard takesFiles != nil else { return super.draggingUpdated(sender) }
+        return files(sender).isEmpty ? [] : .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let takesFiles else { return super.performDragOperation(sender) }
+        let found = files(sender)
+        if !found.isEmpty { takesFiles(found) }
+        return !found.isEmpty
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        pressed = event
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let path = dragFile, let start = pressed, FileManager.default.fileExists(atPath: path) else { super.mouseDragged(with: event); return }
+        guard hypot(event.locationInWindow.x - start.locationInWindow.x, event.locationInWindow.y - start.locationInWindow.y) > 4 else { return }
+        pressed = nil
+        dragFile = nil
+        let icon = NSWorkspace.shared.icon(forFile: path), spot = convert(event.locationInWindow, from: nil)
+        let item = NSDraggingItem(pasteboardWriter: URL(fileURLWithPath: path) as NSURL)
+        item.setDraggingFrame(NSRect(x: spot.x - 24, y: spot.y - 24, width: 48, height: 48), contents: icon)
+        dragging?(true)
+        beginDraggingSession(with: [item], event: start, source: source)
+    }
+}
+
+/// Lets a shelf file be copied, moved or opened wherever it is dropped.
+@MainActor
+private final class FileSource: NSObject, NSDraggingSource {
+    var ended: (() -> Void)?
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { [.copy, .move, .generic, .link] }
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { ended?() }
 }
 
 /// A result that arrives after the request has returned.
@@ -83,7 +158,7 @@ final class WebHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
 
     func send(_ event: String, _ payload: Any) {
-        view.evaluateJavaScript("window.Sill && Sill.receive(\(jsonString(event)), \(jsonString(payload)))", completionHandler: nil)
+        view.evaluateJavaScript("typeof Sill === 'undefined' || Sill.receive(\(jsonString(event)), \(jsonString(payload)))", completionHandler: nil)
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {

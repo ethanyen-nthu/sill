@@ -3,9 +3,10 @@
 (async () => {
   await Sill.start();
   const S = Sill.state;
-  const SECTIONS = { looks: 'Looks', background: 'Background', gadgets: 'Gadgets', folders: 'Folder Colors', daynight: 'Day & Night', panel: 'Side Panel', focus: 'Focus', breaks: 'Breaks', standby: 'Stand By', windows: 'Windows', desktop: 'Desktop', dock: 'Dock & Finder', restore: 'Restore Mac' };
+  const SECTIONS = { looks: 'Looks', background: 'Background', gadgets: 'Gadgets', folders: 'Folder Colors', daynight: 'Day & Night', island: 'Island', panel: 'Side Panel', focus: 'Focus', breaks: 'Breaks', standby: 'Stand By', windows: 'Windows', desktop: 'Desktop', dock: 'Dock & Finder', restore: 'Restore Mac' };
   let section = 'looks', lookId = S.look || 'sea', chosen = 'clock', zone = 'left', places = null, busy = false;
   let running = [], minutes = 25, recording = null, update = '', fresh = false, arrangement = null, plan = null, skipped = new Set();
+  let everyApp = [], tileWords = '', pulled = null;
   const include = { background: true, layout: true, mac: true };
   let draft = copy(S.background || LOOKS.sea.background);
   if (await Backgrounds.setPhoto(await Sill.call('photo'))) { /* An earlier picture is ready to use again. */ }
@@ -34,6 +35,7 @@
   // ---- The small desktop ----
   function view() {
     if (section === 'looks') { const l = currentLook(), p = parts(l); return { background: l.background, style: l.style, gadgets: p.gadgets, positions: p.positions, clock: { ...S.clock, kind: l.clock } }; }
+    if (section === 'island') return { background: S.background || mine || draft, style: S.style, gadgets: Object.fromEntries(Object.keys(GADGETS).map(id => [id, { on: false }])), positions: S.positions, clock: S.clock };
     return { background: section === 'background' ? draft : S.background || mine || draft, style: S.style, gadgets: S.gadgets, positions: S.positions, clock: S.clock };
   }
   const chosenLook = part => allLooks()[S.dayNight[part]] || LOOKS[part === 'day' ? 'dunes' : 'sea'];
@@ -65,7 +67,10 @@
       shownKind = kind; clearTimeout(ambientTimer); ambientTimer = setTimeout(ambient, 40); painted = key; const d = window.devicePixelRatio || 1; paper.width = w * d; paper.height = h * d; paintStage(paper, v.background, 30 * scale * d); }
 
     const desk = $('#onDesk'), mac = Sill.mac, dockAt = mac.dockPosition || 'bottom', dockWide = mac.dockHide ? 0 : (mac.dockSize || 48) + 22;
-    desk.style.cssText = `width:${screen.width}px;height:${screen.height}px;transform:scale(${scale})`;
+    // The island is small, so its section looks closer at the top of the screen.
+    const zoom = section === 'island' ? Math.max(1, w / (764 * scale)) : 1;
+    paper.style.transform = zoom > 1 ? `scale(${zoom})` : ''; paper.style.transformOrigin = '50% 0';
+    desk.style.cssText = `width:${screen.width}px;height:${screen.height}px;transform:translateX(${(w - screen.width * scale * zoom) / 2}px) scale(${scale * zoom})`;
     const free = { left: dockAt === 'left' ? dockWide : 0, right: dockAt === 'right' ? dockWide : 0, bottom: dockAt === 'bottom' ? dockWide : 0, top: 30 };
     const room = { w: screen.width - free.left - free.right, h: screen.height - free.top - free.bottom };
     $$('.mini', desk).forEach(m => { if (!v.gadgets[m.dataset.id]?.on) m.remove(); });
@@ -101,14 +106,50 @@
     }
     if (section === 'breaks') html += '<div class="mini-rest"><div class="rest" inert></div></div>';
     if (section === 'standby') html += '<div class="mini-rest"><div class="stand" inert></div></div>';
+    if (section === 'island') html += '<div class="mini-island"></div>';
     if (section === 'panel') html += `<div class="mini-panel on-${S.panelSide}" style="top:${free.top + 12}px;bottom:${free.bottom + 12}px;${S.panelSide}:${free[S.panelSide] + 12}px"><aside class="panel" inert></aside></div>`;
     if (extra._html !== html) { extra._html = html; extra.innerHTML = html; dockIcons(extra); }
+    const isle = $('.mini-island', extra); if (isle) drawIsland(isle);
     const p = $('.panel', extra); if (p) Panel.render(p);
     const stand = $('.stand', extra); if (stand) Stand.render(stand, S, v.background);
     const rest = $('.rest', extra), restKey = JSON.stringify([v.background, v.style.face, S.breaks.length]); if (rest && rest._key !== restKey) { rest._key = restKey; Rest.render(rest, 0, v.background); }
     desk.classList.toggle('arranging', section === 'gadgets');
     return { scale, free, room };
   }
+
+  // ---- The island's tiles: drag to move, click the cross to remove ----
+  function drawIsland(box) {
+    Island.render(box, S, Gadgets.facts(), { top: 30 });
+    for (const tile of $$('[data-tile]', box)) {
+      tile.classList.toggle('pulled', pulled?.key === tile.dataset.tile);
+      if (!$('.i-remove', tile)) tile.insertAdjacentHTML('beforeend', `<button class="i-remove" data-untile="${esc(tile.dataset.tile)}" aria-label="Remove">${icon('x', 12)}</button>`);
+    }
+  }
+  const setTiles = items => Sill.patch({ island: { ...S.island, items } });
+  const tileOf = id => { const [k, ...rest] = id.split(':'), own = rest.join(':'); return own ? { k, id: own } : { k }; };
+  $('#onDesk').addEventListener('pointerdown', e => {
+    const tile = e.target.closest('.mini-island [data-tile]'); if (!tile || e.target.closest('.i-remove') || e.button) return;
+    pulled = { key: tile.dataset.tile, over: tile.dataset.tile, moved: false }; $('#onDesk').setPointerCapture(e.pointerId); drawIsland(tile.closest('.mini-island'));
+  });
+  $('#onDesk').addEventListener('pointermove', e => {
+    if (!pulled) return;
+    const over = document.elementsFromPoint(e.clientX, e.clientY).map(n => n.closest('.mini-island [data-tile]')).find(Boolean)?.dataset.tile;
+    // Wait for the pointer to reach another tile, so two of different sizes do not keep trading places.
+    if (!over || over === pulled.over) return; pulled.over = over; if (over === pulled.key) return;
+    const items = [...S.island.items], from = items.findIndex(t => Island.key(t) === pulled.key), to = items.findIndex(t => Island.key(t) === over);
+    items.splice(to, 0, items.splice(from, 1)[0]); S.island = { ...S.island, items }; pulled.moved = true; drawIsland($('.mini-island'));
+    const under = document.elementsFromPoint(e.clientX, e.clientY).map(n => n.closest('.mini-island [data-tile]')).find(Boolean)?.dataset.tile; pulled.over = under || pulled.over;
+  });
+  const letTileGo = () => { if (!pulled) return; const { moved } = pulled; pulled = null; if (moved) setTiles(S.island.items); else stage(); };
+  $('#onDesk').addEventListener('pointerup', letTileGo); $('#onDesk').addEventListener('pointercancel', letTileGo);
+  function foundTiles() {
+    const q = tileWords.trim().toLowerCase(); if (!q) return [];
+    const have = new Set(S.island.items.map(Island.key)), hit = n => n.toLowerCase().includes(q), first = n => n.toLowerCase().startsWith(q) ? 0 : 1, address = webAddress(tileWords.trim());
+    const out = [...everyApp.filter(a => hit(a.name)).map(a => ({ k: 'app', name: a.name, path: a.path })), ...S.links.filter(l => hit(l.name)).map(l => ({ k: 'link', name: l.name, url: l.url.includes('%s') ? new URL(l.url.replaceAll('%s', '')).origin : l.url }))].sort((a, b) => first(a.name) - first(b.name));
+    if (address) out.push({ k: 'link', name: new URL(address).hostname.replace(/^www\./, ''), url: address });
+    return out.filter(t => !have.has(Island.key(t))).slice(0, 6);
+  }
+  const foundList = () => { const found = foundTiles(); return tileWords.trim() ? found.length ? `<ul class="places">${found.map((t, i) => `<li><button data-add-tile="${i}">${esc(t.name)}<small>${t.k === 'app' ? 'App' : 'Website'}</small></button></li>`).join('')}</ul>` : '<p class="row">Nothing by that name, or it is already there</p>' : ''; };
 
   const dockPictures = new Map();
   async function dockIcons(root) {
@@ -180,6 +221,7 @@
       ? `<button class="card empty" data-photo><span class="slot">${icon('image', 24)}</span><span>Your Picture</span></button>`
       : card(`data-kind="${id}"`, k.name, thumb(id === draft.kind ? draft : { kind: id, colors: k.palettes[0], seed: k.seed, blur: 0, dim: 0, grain: 0 }), id === draft.kind)).join('');
     if (section === 'gadgets') html = Object.entries(GADGETS).map(([id, g]) => `<div class="pick${id === chosen ? ' chosen' : ''}"><button data-gadget="${id}" aria-pressed="${id === chosen}">${icon(id, 22)}<span>${g.name}</span></button><input type="checkbox" class="switch" data-set="on:${id}" aria-label="Show ${g.name}"${S.gadgets[id].on ? ' checked' : ''}></div>`).join('');
+    if (section === 'island') { const have = new Set(S.island.items.map(Island.key)), all = [...Object.keys(Island.TOOLS).filter(k => k !== 'lyrics' || Sill.lyricBar).map(k => ({ k })), ...Object.keys(Island.DOES).map(id => ({ k: 'do', id }))]; html = all.map(t => `<button class="adds" data-tool="${Island.key(t)}" aria-pressed="${have.has(Island.key(t))}">${icon(Island.glyph(t), 21)}<span>${Island.label(t)}</span><i>${icon(have.has(Island.key(t)) ? 'check' : 'plus', 11)}</i></button>`).join(''); }
     if (section === 'folders') html = FOLDERS.map(c => { const key = `folder${c}${!!folderBase}`; if (!thumbs.has(key)) { const t = document.createElement('canvas'); t.width = t.height = 128; tint(t, c, ''); thumbs.set(key, t.toDataURL()); } return `<button class="tinted" data-folder-color="${c}" aria-label="Folder color ${c}" aria-pressed="${c === folder.color}"><img src="${thumbs.get(key)}" alt=""></button>`; }).join('');
     if (section === 'windows') { html = Object.entries(ZONES).map(([id, z]) => `<div class="zone${id === zone ? ' on' : ''}" data-over="${id}"><button data-zone="${id}">${zoneIcon(id)}<span>${z[0]}</span></button>${keyButton(id)}</div>`).join(''); }
     if (section === 'focus') html = running.map(a => `<div class="app"><span class="app-icon" data-icon="${esc(a.path)}"></span><span><b>${esc(a.name)}</b><small>${a.front ? 'In front' : a.hidden ? 'Hidden' : a.idle >= 1 ? `Not used for ${a.idle} min` : 'Open'}</small></span>${S.focus.keep.includes(a.bundle) ? `<button class="plain" data-unkeep="${esc(a.bundle)}">Always Shown</button>` : `<button class="plain" data-keep="${esc(a.bundle)}">Never Hide</button>${a.front ? '' : `<button class="plain" data-act="${a.hidden ? 'show' : 'hide'}" data-pid="${a.pid}">${a.hidden ? 'Show' : 'Hide'}</button>`}`}</div>`).join('');
@@ -240,6 +282,14 @@
       return `<h1>Day & Night</h1><p class="lead">Changes the background, gadget colors and light or dark mode at the times you choose.</p>${group(row('Day', options('day')), time('dayAt', 'Starts at'))}${group(row('Night', options('night')), time('nightAt', 'Starts at'))}
         ${d.on ? '<button class="link" data-daynight-off>Turn Off</button>' : ''}${action('data-daynight', busy ? 'Preparing…' : d.on ? 'Update' : 'Turn On', busy)}`;
     },
+    island() {
+      const a = S.island.alerts, notch = Sill.screens.some(s => s.notch);
+      return `<h1>Island</h1><p class="lead">Move the pointer ${notch ? 'into the camera notch' : 'to the top middle of the screen'} and your own control center opens. Drag its tiles to arrange them, and add more below.</p>
+        ${group(toggle('island.on', notch ? 'Open at the Notch' : 'Open at the Top Edge', S.island.on), choice('island.wait', 'Opens', S.island.wait, [['quick', 'At Once'], ['slow', 'After a Rest']]), `<div class="row"><span>Shortcut</span>${keyButton('island')}</div>`)}
+        <h2>Add an App or Website</h2><div class="group"><div class="row find"><div><input id="tileWords" type="text" value="${esc(tileWords)}" placeholder="LINE, Notes, example.com" aria-label="Find an app or type an address" autocomplete="off" spellcheck="false"></div></div><div id="tileFound">${foundList()}</div><div class="row"><span>Folder</span><button class="plain" data-tile-folder>Choose…</button></div></div>
+        <h2>Alerts</h2>${group(toggle('alert:badges', 'New Messages', a.badges, Sill.mac.windowsAllowed ? 'From the numbers on Dock icons' : 'Needs Accessibility, under Windows'), toggle('alert:events', 'Upcoming Events', a.events, 'Ten minutes before'), toggle('alert:power', 'Battery and Charging', a.power), toggle('alert:music', 'Song Changes', a.music))}
+        <p class="note">macOS keeps the text of other apps’ notifications private, so Sill shows how many are new.</p>${action('data-island', 'Open the Island')}`;
+    },
     panel() {
       return `<h1>Side Panel</h1>${group(choice('panelSide', 'Edge', S.panelSide, [['left', 'Left'], ['right', 'Right']]), toggle('panelEdge', 'Open at Screen Edge', S.panelEdge, 'Rest the pointer on the edge'), toggle('panelKey', 'Open with a Shortcut', S.panelKey), S.panelKey ? `<div class="row"><span>Shortcut</span>${keyButton('panel')}</div>` : '')}
         <h2>Web Search</h2>${group(row('Search With', `<select class="field" data-set="engine">${Object.entries(ENGINES).map(([id, [name]]) => `<option value="${id}"${id === S.engine ? ' selected' : ''}>${name}</option>`).join('')}</select>`), ...S.links.map((l, i) => `<div class="row workspace"><span>${esc(l.name)}<small>${l.url.includes('%s') ? `Type “${esc(l.name.toLowerCase().split(' ')[0])} words”` : esc(l.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</small></span><button class="plain square" data-unlink="${i}" aria-label="Remove ${esc(l.name)}">${icon('x', 14)}</button></div>`))}
@@ -294,7 +344,7 @@
     if (key) $$('[data-set]', box).find(e => e.dataset.set === key && (e.type !== 'radio' || e.value === value))?.focus({ preventScroll: true });
   }
   function nav() {
-    $('#nav').innerHTML = Object.entries(SECTIONS).map(([id, name]) => `<button${id === 'panel' || id === 'dock' ? ' class="gap"' : ''} data-section="${id}"${id === section ? ' aria-current="page"' : ''}>${icon(id)}<span>${name}</span></button>`).join('');
+    $('#nav').innerHTML = Object.entries(SECTIONS).map(([id, name]) => `<button${id === 'island' || id === 'dock' ? ' class="gap"' : ''} data-section="${id}"${id === section ? ' aria-current="page"' : ''}>${icon(id)}<span>${name}</span></button>`).join('');
   }
   function all() { strip(); stage(); controls(); }
 
@@ -323,6 +373,7 @@
     if (a === 'bg') { draft[b] = number; stage(); if (final) strip(); return; }
     if (a === 'mac') { Sill.mac[b] = number; stage(); if (final) { clearTimeout(macTimer); attempt(() => Sill.call('mac', { changes: { [b]: number } })); } return; }
     if (id === 'minutes') { minutes = number; return; }
+    if (id.startsWith('alert:')) { Sill.patch({ island: { ...S.island, alerts: { ...S.island.alerts, [id.slice(6)]: raw } } }); return; }
     if (id.startsWith('kind:')) { raw ? skipped.delete(id.slice(5)) : skipped.add(id.slice(5)); return; }
     if (id === 'login') { attempt(() => Sill.call('loginItem', { on: raw })).then(() => controls()); return; }
     const change = b ? { [a]: { ...S[a], [b]: number } } : { [a]: number };
@@ -339,6 +390,7 @@
 
   document.addEventListener('input', e => {
     const t = e.target;
+    if (t.id === 'tileWords') { tileWords = t.value; $('#tileFound').innerHTML = foundList(); return; }
     if ('folderPick' in t.dataset) { folder.color = t.value; drawFolder(); return; }
     if ('folderMark' in t.dataset) { folder.mark = [...t.value.trim()].slice(0, 2).join(''); drawFolder(); return; }
     if (t.dataset.color != null) { draft.colors = draft.colors.with(+t.dataset.color, t.value); stage(); return; }
@@ -379,7 +431,12 @@
   });
   document.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b || b.closest('[inert]')) return; const d = b.dataset;
-    if (d.section) { section = d.section; nav(); $('#inspector').scrollTop = 0; document.body.dataset.section = section; all(); if (section === 'focus') loadRunning(); }
+    if (d.section) { section = d.section; nav(); $('#inspector').scrollTop = 0; document.body.dataset.section = section; all(); if (section === 'focus') loadRunning(); if (section === 'island') { attempt(async () => { everyApp = await Sill.call('apps'); await Promise.allSettled([Gadgets.loadStats(), Gadgets.loadAgenda(), Gadgets.loadWeather(S)]); if (section === 'island') stage(); }); } }
+    else if (d.untile) setTiles(S.island.items.filter(t => Island.key(t) !== d.untile));
+    else if (d.tool) setTiles(S.island.items.some(t => Island.key(t) === d.tool) ? S.island.items.filter(t => Island.key(t) !== d.tool) : [...S.island.items, tileOf(d.tool)]);
+    else if (d.addTile) { const t = foundTiles()[d.addTile]; tileWords = ''; document.activeElement.blur(); $('#inspector')._html = ''; setTiles([...S.island.items, t]); toast(`${t.name} added`); }
+    else if ('tileFolder' in d) { const f = await attempt(() => Sill.call('pickFolder')); if (f) setTiles([...S.island.items.filter(t => t.path !== f.path), { k: 'folder', name: f.name, path: f.path }]); }
+    else if ('island' in d) attempt(() => Sill.call('island', { focus: true }));
     else if (d.look) { lookId = d.look; all(); }
     else if ('use' in d) working(useLook);
     else if ('forget' in d) { const id = lookId; lookId = 'sea'; await Sill.patch({ myLooks: S.myLooks.filter(l => l.id !== id) }); all(); }
@@ -456,7 +513,7 @@
     if (!((e.key === 'Backspace' || e.key === 'Delete') && !e.metaKey && !e.ctrlKey && !e.altKey)) { made = Keys.read(e); if (!made) return; if (made.reason) { toast(made.reason); return; } }
     const name = recording, keys = { ...S.keys, [name]: made };
     // One set of keys does one thing: whatever had it before gives it up.
-    if (made) for (const other of ['panel', 'clean', 'focus', 'hideOthers', 'color', 'break', 'standBy', ...Object.keys(ZONES), ...S.workspaces.map(w => `workspace-${w.id}`)]) if (other !== name && Keys.label(other, S) === made.label) { keys[other] = null; toast(`${made.label} now belongs to this shortcut only`); }
+    if (made) for (const other of ['panel', 'island', 'clean', 'focus', 'hideOthers', 'color', 'break', 'standBy', ...Object.keys(ZONES), ...S.workspaces.map(w => `workspace-${w.id}`)]) if (other !== name && Keys.label(other, S) === made.label) { keys[other] = null; toast(`${made.label} now belongs to this shortcut only`); }
     recording = null; Sill.patch({ keys }); Sill.call('recording', { on: false }); all();
   }, true);
   window.addEventListener('blur', () => { if (recording) record(recording); });
@@ -483,12 +540,12 @@
   setInterval(async () => { if (document.hidden) return; await playing(); stage(); if (section === 'focus') loadRunning(); }, 5000);
   await document.fonts.ready;
   document.body.dataset.section = section; nav(); all();
-  if (S.seen !== '2.5') {
+  if (S.seen !== '2.6') {
     const first = !Object.keys(Sill.saved).length;
     const lines = first ? [['looks', 'Start with a look', 'It changes the background, gadgets and colors together.'], ['panel', 'Press ⌥ Space anywhere', 'Search apps, windows and files, or do a quick sum.'], ['windows', 'Snap windows with ⌃⌥ and the arrow keys', 'macOS asks for permission the first time.'], ['restore', 'Changed your mind?', 'Restore Mac puts your original settings back.']]
-      : [['standby', 'Stand By', 'Step away and your Mac becomes a clock, with the weather and what is next.'], ['gadgets', 'Gadgets fall into line', 'Drag one near another and it lines up. Hold ⌘ to place it freely.'], ['calendar', 'Turn the calendar’s pages', 'Click the arrows for other months, and the name to come back.'], ['background', 'Peaks, a new background', 'Any drawn background can take its colors from one of your pictures.'], ['breaks', 'Breaks, habits and more', 'Also a color picker, web search and units in the side panel.']];
-    const box = $('#news'); box.innerHTML = `<h1>${first ? 'Welcome to Sill' : 'New in Sill 2.5'}</h1><ul>${lines.map(([g, title, text]) => `<li>${icon(g, 22)}<div><b>${title}</b><p>${text}</p></div></li>`).join('')}</ul><form method="dialog"><button class="main">${first ? 'Choose a Look' : 'Continue'}</button></form>`;
-    box.addEventListener('close', () => Sill.patch({ seen: '2.5' })); box.showModal();
+      : [['island', 'Island, a control center in the notch', 'Move the pointer into the camera notch to open it.'], ['app', 'Make it your own', 'Add apps, a calculator, music, LyricBar and more. Drag the tiles to arrange them.'], ['shelf', 'A shelf for files', 'Drag files into the notch, then drag them out wherever you need them.'], ['bell', 'Short alerts under the notch', 'New messages, low battery, timers and what is coming up.']];
+    const box = $('#news'); box.innerHTML = `<h1>${first ? 'Welcome to Sill' : 'New in Sill 2.6'}</h1><ul>${lines.map(([g, title, text]) => `<li>${icon(g, 22)}<div><b>${title}</b><p>${text}</p></div></li>`).join('')}</ul><form method="dialog"><button class="main">${first ? 'Choose a Look' : 'Continue'}</button></form>`;
+    box.addEventListener('close', () => Sill.patch({ seen: '2.6' })); box.showModal();
   } guessCity().then(weather);
   Gadgets.loadStats().then(stage).catch(() => {});
   // Opened with --look: apply it straight away.

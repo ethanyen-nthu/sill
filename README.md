@@ -11,6 +11,7 @@
 - **Gadgets.** Clock, calendar, weather, next events, music, photo, world clock, countdown, to-do, habits, notes, timer, Mac stats and calming sounds, in real Mac glass on your desktop. They line up as you drag them.
 - **Folder colors.** Tint any folder and add a letter or emoji.
 - **Day and night.** Two looks that swap at the times you choose.
+- **Island.** Move the pointer into the camera notch and your own control center opens: apps, a calculator, music, volume, timers, notes, a shelf for files and more. Drag its tiles to arrange them. Without a notch, it opens at the top edge.
 - **Side panel.** Press <kbd>⌥ Space</kbd> or rest the pointer on the screen edge. One search finds apps, open windows and files, does sums, converts units (`10 km to mi`) and searches the web or your own links (`youtube lofi`). It also lists your open windows and can remember what you copied.
 - **Focus.** One app at a time: others step back when you switch, and everything behind the front window dims. Run it for 25 or 50 minutes, or until you end it.
 - **Breaks.** A calm screen with a breathing circle, as often as you like. It waits during calls, videos and timed Focus sessions, and starts over when you have been away.
@@ -34,6 +35,8 @@
 | ![Snowy mountains in morning haze with a clock, weather and habits on top](docs/first-light.webp) | ![A large clock over snowy mountains at dawn](docs/stand-by.webp) |
 
 Pictures are drawn from the app's own screens with sample data.
+
+![The island open under the notch, with music, volume, a timer, a calculator, a file shelf and apps](docs/island.webp)
 
 ## Install
 
@@ -59,7 +62,7 @@ Each one is asked for only when you use the feature.
 
 | macOS asks about | For |
 | --- | --- |
-| Accessibility | Listing and moving other apps' windows |
+| Accessibility | Listing and moving other apps' windows, and the numbers on Dock icons |
 | Desktop, Documents and Downloads | Finding files there, and tidying your desktop |
 | Calendar | The Up Next gadget |
 | System Events | Switching light and dark mode |
@@ -101,6 +104,7 @@ Choose **Restore Mac**, quit Sill from its menu bar icon, then delete the app an
 - macOS sets a background for one Space at a time, so Sill applies it to each Space as you visit it.
 - Apple's moving and time-of-day wallpapers may need choosing again after **Restore Mac**.
 - Dimming takes a rest while an app is in full screen, because macOS lets nothing sit behind it there.
+- macOS keeps other apps' notifications private. The island can tell you how many are new, from the numbers on Dock icons, but not what they say.
 - Gadgets stay on the main display.
 - macOS shows Sill only the windows on the current Space.
 

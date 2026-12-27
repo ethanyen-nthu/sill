@@ -1,0 +1,331 @@
+// Sill: make your Mac yours. Copyright (C) 2026 ethanyen-nthu and contributors. SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
+import ApplicationServices
+
+/// The control center behind the camera notch. Closed, it draws nothing at all.
+@MainActor
+final class Island: NSObject, NSWindowDelegate {
+    private enum Mode { case away, notice, open }
+    let host = WebHost(page: "island.html", id: "island", clear: true)
+    private let window = QuietPanel(size: NSSize(width: Island.width, height: 420))
+    private var mode = Mode.away
+    private var round = 0
+    private var height: CGFloat = 420
+    private var watcher: Timer?
+    private var news: Timer?
+    private var near = 0
+    private var far = 0
+    private var steps = 0
+    private var under = false
+    private var dragSeen = NSPasteboard(name: .drag).changeCount
+    /// Reasons to stay open while the pointer is elsewhere: typing, a shortcut, or a file on its way.
+    private var holds: Set<String> = []
+    private static let width: CGFloat = 740
+    private static let noticeSize = NSSize(width: 420, height: 96)
+    var showing: Bool { mode == .open }
+    private static let high = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+    /// Dragged files have a layer of their own, and a window above it is never offered them. Still above the menu bar.
+    private static let low = NSWindow.Level(rawValue: 101)
+
+    override init() {
+        super.init()
+        // One step above full-screen lyrics and other notch apps, so an open island is never under them.
+        window.level = Island.high
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        window.contentView = host.holder
+        window.delegate = self
+        host.window = window
+        host.view.takesFiles = { [weak self] paths in self?.keep(paths) }
+        host.view.dragging = { [weak self] on in
+            self?.hold("drag", on)
+            self?.window.level = on ? Island.low : Island.high
+            // Dropping it elsewhere may have moved it, and then it is no longer here.
+            if !on { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.forgetMoved() } }
+        }
+        sync()
+    }
+
+    // MARK: Settings
+
+    private static var settings: [String: Any] { Store.shared.dict("island") }
+    /// Until someone chooses, it is on for Macs with a notch only.
+    static var on: Bool { settings["on"] as? Bool ?? (NSScreen.screens.contains { notch(of: $0) != nil }) }
+    private static func wants(_ alert: String) -> Bool { (settings["alerts"] as? [String: Any])?[alert] as? Bool ?? (alert != "music") }
+
+    func sync() {
+        watcher?.invalidate()
+        news?.invalidate()
+        watcher = nil
+        news = nil
+        guard Island.on else { hide(); return }
+        let watcher = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.watch() } }
+        watcher.tolerance = 0.03
+        RunLoop.main.add(watcher, forMode: .common)
+        self.watcher = watcher
+        let news = Timer(timeInterval: 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        news.tolerance = 1
+        RunLoop.main.add(news, forMode: .common)
+        self.news = news
+    }
+
+    // MARK: Where it is
+
+    /// The camera notch, in screen coordinates, or nil on a display without one.
+    static func notch(of screen: NSScreen) -> NSRect? {
+        guard let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea, screen.safeAreaInsets.top > 0 else { return nil }
+        return notch(frame: screen.frame, left: left, right: right, inset: screen.safeAreaInsets.top)
+    }
+
+    static func notch(frame: NSRect, left: NSRect, right: NSRect, inset: CGFloat) -> NSRect? {
+        let rect = NSRect(x: left.maxX, y: frame.maxY - inset, width: right.minX - left.maxX, height: inset)
+        return rect.width > 40 ? rect : nil
+    }
+
+    /// Without a notch, the very top edge in the middle does the same job.
+    static func door(frame: NSRect, notch: NSRect?) -> NSRect {
+        // The pointer can rest exactly on the top edge, which a rectangle does not contain.
+        if let notch { return NSRect(x: notch.minX, y: notch.minY + 2, width: notch.width, height: notch.height + 2) }
+        return NSRect(x: frame.midX - 110, y: frame.maxY - 2, width: 220, height: 6)
+    }
+
+    private var screen: NSScreen? { NSScreen.screens.first { Island.notch(of: $0) != nil } ?? NSScreen.screens.first }
+
+    private func place(_ size: NSSize) {
+        guard let screen else { return }
+        let middle = Island.notch(of: screen)?.midX ?? screen.frame.midX
+        window.setFrame(NSRect(x: (middle - size.width / 2).rounded(), y: screen.frame.maxY - size.height, width: size.width, height: size.height), display: true)
+    }
+
+    private var shape: [String: Any] {
+        guard let screen else { return [:] }
+        let notch = Island.notch(of: screen)
+        return ["notch": Double(notch?.width ?? 0), "top": Double(notch?.height ?? 30), "room": Double(screen.visibleFrame.height)]
+    }
+
+    /// Some apps, such as LyricBar, keep a strip in a system layer above every window. The top row then moves below it.
+    private var covered: Bool {
+        guard let screen, let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+        return Island.covered(list, middle: screen.frame.midX, mine: ProcessInfo.processInfo.processIdentifier)
+    }
+
+    static func covered(_ windows: [[String: Any]], middle: CGFloat, mine: Int32) -> Bool {
+        windows.contains { window in
+            guard let layer = window["kCGWindowLayer"] as? Int, layer > high.rawValue, (window["kCGWindowOwnerPID"] as? Int).map(Int32.init) != mine,
+                  window["kCGWindowOwnerName"] as? String != "Window Server", (window["kCGWindowAlpha"] as? Double ?? 1) > 0.05,
+                  let box = window["kCGWindowBounds"] as? [String: Any], let x = box["X"] as? Double, let y = box["Y"] as? Double,
+                  let width = box["Width"] as? Double, let height = box["Height"] as? Double else { return false }
+            return y < 5 && height < 90 && x < Double(middle) && x + width > Double(middle) && width > 220
+        }
+    }
+
+    // MARK: Opening and closing
+
+    private func watch() {
+        guard let screen else { return }
+        let mouse = NSEvent.mouseLocation, pressed = NSEvent.pressedMouseButtons != 0
+        let door = Island.door(frame: screen.frame, notch: Island.notch(of: screen))
+        if mode == .open {
+            let inside = window.frame.insetBy(dx: 14, dy: 10).contains(mouse) || door.contains(mouse)
+            far = inside || pressed || !holds.isEmpty ? 0 : far + 1
+            if far > 4 { hide(); return }
+            // A strip can come or go while the island is open, LyricBar's own button included.
+            steps += 1
+            if steps % 6 == 0 {
+                let now = covered
+                if now != under { under = now; host.send("island", ["mode": "cover", "covered": now]) }
+            }
+            return
+        }
+        let board = NSPasteboard(name: .drag)
+        if !pressed { dragSeen = board.changeCount }
+        let files = pressed && board.changeCount != dragSeen && board.types?.contains(.fileURL) == true
+        near = door.contains(mouse) && (!pressed || files) ? near + 1 : 0
+        if near == Island.patience(Island.settings["wait"] as? String) { show(forFiles: files) }
+    }
+
+    /// How long the pointer rests on the notch first, in steps of 0.08 s.
+    static func patience(_ choice: String?) -> Int { choice == "slow" ? 6 : 2 }
+
+    func toggle() { if showing { hide() } else { show(byKey: true) } }
+
+    func show(byKey: Bool = false, forFiles: Bool = false) {
+        guard mode != .open, !Breaks.showing, !StandBy.showing else { return }
+        mode = .open
+        round += 1
+        far = 0
+        holds = byKey ? ["key"] : []
+        window.ignoresMouseEvents = false
+        window.level = forFiles ? Island.low : Island.high
+        place(NSSize(width: Island.width, height: height))
+        window.alphaValue = 1
+        if byKey {
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(host.view)
+        } else { window.orderFrontRegardless() }
+        host.send("badges", Badges.latest)
+        under = covered
+        host.send("island", shape.merging(["mode": "open", "focus": byKey, "covered": under]) { $1 })
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    }
+
+    func hide() {
+        guard mode != .away else { return }
+        mode = .away
+        round += 1
+        near = 0
+        holds = []
+        host.view.dragFile = nil
+        host.send("island", ["mode": "away"])
+        let mine = round
+        // The page folds back into the notch first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.round == mine else { return }
+            self.window.orderOut(nil)
+        }
+    }
+
+    /// The page knows how tall its tiles are.
+    func resize(_ value: Double) {
+        guard let screen else { return }
+        height = min(max(CGFloat(value), 90), screen.frame.height * 0.8)
+        if mode == .open { place(NSSize(width: Island.width, height: height)) }
+    }
+
+    func hold(_ reason: String, _ on: Bool) { if on { holds.insert(reason) } else { holds.remove(reason) } }
+
+    func windowDidResignKey(_ notification: Notification) {
+        holds.remove("key")
+        holds.remove("typing")
+    }
+
+    /// Remembers where files are. The files themselves stay put.
+    private func keep(_ paths: [String]) {
+        let old = Store.shared.state["shelf"] as? [[String: String]] ?? []
+        App.shared.change(["shelf": Island.shelf(old, adding: paths)])
+    }
+
+    private var carried = ""
+    func point(at path: String?) {
+        host.view.dragFile = path
+        if let path { carried = path }
+    }
+
+    private func forgetMoved() {
+        let old = Store.shared.state["shelf"] as? [[String: String]] ?? []
+        guard !carried.isEmpty, !FileManager.default.fileExists(atPath: carried), old.contains(where: { $0["path"] == carried }) else { return }
+        App.shared.change(["shelf": old.filter { $0["path"] != carried }])
+    }
+
+    static func shelf(_ old: [[String: String]], adding paths: [String]) -> [[String: String]] {
+        let new = paths.map { ["name": FileManager.default.displayName(atPath: $0), "path": $0] }
+        return Array((new + old.filter { !paths.contains($0["path"] ?? "") }).prefix(24))
+    }
+
+    // MARK: Short alerts
+
+    /// A line under the notch for a few seconds. It never takes a click or the keyboard.
+    func notice(_ glyph: String, _ text: String, path: String = "") {
+        guard Island.on, mode != .open, !Breaks.showing, !StandBy.showing else { return }
+        mode = .notice
+        round += 1
+        window.ignoresMouseEvents = true
+        window.level = Island.high
+        place(Island.noticeSize)
+        window.alphaValue = 1
+        window.orderFrontRegardless()
+        host.send("island", shape.merging(["mode": "notice", "glyph": glyph, "text": text, "path": path]) { $1 })
+        let mine = round
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self, self.round == mine else { return }
+            self.hide()
+        }
+    }
+
+    private var power: (level: Double, charging: Bool)?
+    private var told: Set<String> = []
+    private var track = ""
+    private var beats = 0
+
+    private func look() {
+        beats += 1
+        if Island.wants("badges") || mode == .open {
+            let before = Badges.latest, now = Badges.read()
+            if now != before {
+                host.send("badges", now)
+                if Island.wants("badges"), Badges.ready, let (path, text) = Island.fresh(before, now) { notice("bell", text, path: path) }
+            }
+            Badges.ready = true
+        }
+        if Island.wants("power"), beats % 3 == 0, let now = Stats.battery() {
+            if let before = power, let text = Island.powerNews(before: before, now: now) { notice(now.1 ? "charge" : "battery", text) }
+            power = (now.0, now.1)
+        }
+        if Island.wants("events"), beats % 6 == 0, Agenda.allowed {
+            for event in Agenda.read()["items"] as? [[String: Any]] ?? [] where !(event["allDay"] as? Bool ?? false) {
+                let start = event["start"] as? Double ?? 0, minutes = Int((start / 1000 - Date().timeIntervalSince1970) / 60)
+                guard minutes >= 0, minutes < 10, told.insert("\(event["title"] ?? "")\(start)").inserted else { continue }
+                notice("events", "\(event["title"] as? String ?? "Event") \(minutes == 0 ? "now" : "in \(minutes) min")")
+            }
+        }
+        if Island.wants("music") {
+            let song = NowPlaying.read(), title = song["title"] as? String ?? ""
+            if !track.isEmpty, !title.isEmpty, title != track, song["playing"] as? Bool ?? false { notice("music", [title, song["artist"] as? String ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")) }
+            track = title
+        }
+    }
+
+    static func powerNews(before: (Double, Bool), now: (Double, Bool)) -> String? {
+        let percent = Int((now.0 * 100).rounded())
+        if now.1 != before.1 { return now.1 ? "Charging, \(percent)%" : "On battery, \(percent)%" }
+        for mark in [0.2, 0.1, 0.05] where !now.1 && before.0 > mark && now.0 <= mark { return "Battery low, \(percent)%" }
+        return nil
+    }
+
+    /// The first app whose number went up, such as "LINE, 3 new".
+    static func fresh(_ before: [String: String], _ now: [String: String]) -> (String, String)? {
+        for (path, label) in now.sorted(by: { $0.key < $1.key }) where label != before[path] {
+            let name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+            if let count = Int(label) {
+                let old = Int(before[path] ?? "0") ?? 0
+                if count > old { return (path, "\(name), \(count - old) new") }
+            } else if before[path] == nil { return (path, "\(name) has something new") }
+        }
+        return nil
+    }
+}
+
+/// The numbers on Dock icons. macOS shares no app's notifications with another app, but these it does, with the Accessibility permission.
+@MainActor
+enum Badges {
+    private(set) static var latest: [String: String] = [:]
+    /// The first reading is only a starting point, not news.
+    static var ready = false
+
+    static func read() -> [String: String] {
+        guard Tiler.allowed, let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { latest = [:]; return latest }
+        let element = AXUIElementCreateApplication(dock.processIdentifier)
+        AXUIElementSetMessagingTimeout(element, 0.3)
+        var out: [String: String] = [:]
+        for list in value(element, "AXChildren") as? [AXUIElement] ?? [] {
+            for item in value(list, "AXChildren") as? [AXUIElement] ?? [] {
+                guard let label = value(item, "AXStatusLabel") as? String, !label.isEmpty,
+                      let url = value(item, "AXURL") as? URL, url.pathExtension == "app" else { continue }
+                out[url.path] = label
+            }
+        }
+        latest = out
+        return out
+    }
+
+    private static func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var out: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &out) == .success ? out : nil
+    }
+}
+
+/// Links that LyricBar, the lyrics app, answers to.
+@MainActor
+enum LyricBar {
+    static var place: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.github.ethanyen-nthu.LyricBar") }
+    static func link(_ action: String) -> URL? { ["lyrics", "topbar", "fullscreen", "settings"].contains(action) ? URL(string: "lyricbar://\(action)") : nil }
+}
