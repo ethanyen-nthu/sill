@@ -47,7 +47,8 @@ const Island = (() => {
   // As wide as its tiles need, so a small panel is a small island.
   const columns = tiles => { if (tiles[0]?.k === 'about') return 4; const each = tiles.map(size); return Math.max(4, Math.min(8, Math.max(Math.ceil(Math.sqrt(each.reduce((n, t) => n + t.w * t.h, 0) * 2.4)), ...each.map(t => t.w)))); };
   const key = t => [t.k, t.id || t.path || t.url || ''].join(':');
-  const size = t => t.wide ? { w: 4, h: TOOLS[t.k].tall || TOOLS[t.k].h } : TOOLS[t.k] || INNER[t.k] || { w: 1, h: 1 };
+  const isTall = t => !!t.wide && !!TOOLS[t.k].tall && Sill.state.claude.on;
+  const size = t => t.wide ? { w: 4, h: isTall(t) ? TOOLS[t.k].tall : TOOLS[t.k].h } : TOOLS[t.k] || INNER[t.k] || { w: 1, h: 1 };
   const label = t => TOOLS[t.k]?.name || DOES[t.id]?.name || t.name;
   const glyph = t => t.k === 'do' ? DOES[t.id]?.icon || t.id : t.k === 'link' ? 'web' : t.k === 'folder' ? 'folder' : t.k === 'app' ? 'app' : TOOLS[t.k]?.icon || t.k;
   const known = t => t && ((TOOLS[t.k] && (t.k !== 'lyrics' || Sill.lyricBar)) || (t.k === 'do' && DOES[t.id]) || (['app', 'folder'].includes(t.k) && t.path) || (t.k === 'link' && t.url));
@@ -129,7 +130,7 @@ const Island = (() => {
     const there = new Map($$('[data-tile]', box).map(n => [n.dataset.tile, n]));
     items.forEach((t, i) => {
       let node = there.get(wanted[i]); const { w, h } = size(t), html = inside(t, state, facts);
-      if (!node) { node = document.createElement('div'); node.dataset.tile = wanted[i]; node.className = `i-tile${draw[t.k] ? '' : ' small'}${t.k === 'shelf' ? ' i-shelf-tile' : ''}`; } node.classList.toggle('tall', !!t.wide && !!TOOLS[t.k].tall); node.style.setProperty('--w', w); node.style.setProperty('--h', h);
+      if (!node) { node = document.createElement('div'); node.dataset.tile = wanted[i]; node.className = `i-tile${draw[t.k] ? '' : ' small'}${t.k === 'shelf' ? ' i-shelf-tile' : ''}`; } node.classList.toggle('tall', isTall(t)); node.style.setProperty('--w', w); node.style.setProperty('--h', h);
       if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null);
       if (node._html === html || (node.contains(document.activeElement) && document.activeElement.matches('input, textarea')) || node === held) return;
       node._html = html; const scroll = $('.i-files, ul', node)?.scrollLeft; node.innerHTML = html; if (scroll) $('.i-files', node).scrollLeft = scroll;
