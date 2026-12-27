@@ -18,7 +18,7 @@ const Sill = (() => {
     },
     answer(id, ok, value) { const w = waiting.get(id); waiting.delete(id); if (w) ok ? w.resolve(value) : w.reject(new Error(value)); },
     on(event, run) { (listeners[event] ||= []).push(run); },
-    emit(event, value) { (listeners[event] || []).forEach(run => run(value)); },
+    emit(event, value) { for (const run of listeners[event] || []) try { run(value); } catch (e) { reportError(e); } },
     receive(event, value) {
       if (event === 'state') Object.assign(api.state, value);
       if (event === 'mac') api.mac = value;

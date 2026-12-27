@@ -101,7 +101,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if changes["breaks"] != nil { Breaks.sync() }
         if changes["standBy"] != nil { StandBy.sync() }
         if changes["island"] != nil { island?.sync() }
-        broadcast("state", changes)
+        broadcast("state", changes, except: sender)
     }
 
     /// Puts away whatever is open over the desktop, before something else happens there.
@@ -110,11 +110,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         island?.hide()
     }
 
-    private func broadcast(_ event: String, _ payload: Any) {
-        desk?.broadcast(event, payload)
-        panel?.send(event, payload)
-        island?.send(event, payload)
-        settings?.send(event, payload)
+    /// The page that made a change already shows it. Hearing it back could undo what is being typed or dragged.
+    private func broadcast(_ event: String, _ payload: Any, except sender: WebHost? = nil) {
+        desk?.broadcast(event, payload, except: sender)
+        for page in [panel?.host, island?.host, settings] where page != nil && page !== sender { page?.send(event, payload) }
     }
 
     /// The Dock and appearance take a moment to change, so read them again shortly after.

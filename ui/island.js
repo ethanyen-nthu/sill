@@ -2,7 +2,7 @@
 // The island behind the camera notch: a small board of tiles that each person fills themselves.
 const Island = (() => {
   const pictures = new Map();
-  let badges = {}, level = .5, clips = [], sum = '', error = '';
+  let badges = {}, level = .5, clips = [], sum = '', error = '', held = null;
 
   // ---- What can go on it ----
   // Width and height count columns and rows. The board is eight columns wide.
@@ -79,7 +79,7 @@ const Island = (() => {
       let node = there.get(wanted[i]); const { w, h } = size(t), html = inside(t, state, facts);
       if (!node) { node = document.createElement('div'); node.dataset.tile = wanted[i]; node.className = `i-tile${TOOLS[t.k] ? '' : ' small'}${t.k === 'shelf' ? ' i-shelf-tile' : ''}`; node.style.setProperty('--w', w); node.style.setProperty('--h', h); }
       if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null);
-      if (node._html === html || (node.contains(document.activeElement) && document.activeElement.matches('input, textarea')) || node.matches(':active')) return;
+      if (node._html === html || (node.contains(document.activeElement) && document.activeElement.matches('input, textarea')) || node === held) return;
       node._html = html; const scroll = $('.i-files, ul', node)?.scrollLeft; node.innerHTML = html; if (scroll) $('.i-files', node).scrollLeft = scroll;
     });
     const told = $('.i-error', root); if (told.textContent !== error) told.textContent = error;
@@ -118,8 +118,9 @@ const Island = (() => {
     setInterval(() => { if (open) facts(); }, 2500);
     const shut = node => { if (!node.classList.contains('open')) return; node.classList.remove('open'); node.classList.add('closing'); setTimeout(() => node.classList.remove('closing'), 260); };
     Sill.on('island', e => {
-      if (e.top) shape = { ...shape, ...e };
-      if (e.mode === 'open') { open = true; error = ''; note.classList.remove('open', 'closing'); draw(); void board.offsetHeight; board.classList.add('open'); if (e.focus) $('button', board)?.focus({ preventScroll: true }); facts(); }
+      if (e.top) shape = { ...shape, ...e }; held = null;
+      if (e.mode === 'open') { open = true; board.classList.toggle('covered', !!e.covered); error = ''; note.classList.remove('open', 'closing'); draw(); void board.offsetHeight; board.classList.add('open'); if (e.focus) $('button', board)?.focus({ preventScroll: true }); facts(); }
+      else if (e.mode === 'cover') { board.classList.toggle('covered', e.covered); draw(); }
       else if (e.mode === 'notice') {
         board.classList.remove('open', 'closing'); open = false; note.style.setProperty('--top', `${shape.top}px`); $('p', note).innerHTML = `${e.path && pictures.has(e.path) ? `<img src="${pictures.get(e.path)}" alt="">` : icon(e.glyph, 18)}<span>${esc(e.text)}</span>`; fold(note);
         if (e.path && !pictures.has(e.path)) Sill.call('icon', { path: e.path }).then(d => { if (d) { pictures.set(e.path, d); const g = $('p svg', note); if (g) g.outerHTML = `<img src="${d}" alt="">`; } }).catch(() => {});
@@ -127,7 +128,10 @@ const Island = (() => {
       } else { open = false; shut(board); shut(note); if (board.contains(document.activeElement)) document.activeElement.blur(); }
     });
     Sill.on('badges', b => { badges = b; for (const t of $$('[data-tile]', board)) if (t.querySelector('[data-icon]')) t._html = ''; if (open) draw(); });
-    Sill.on('state', c => { if (open || c.island) draw(); }); Sill.on('mac', () => { if (open) draw(); });
+    // A tile is left alone while it is pressed. A drag to another app ends without telling the page.
+    board.addEventListener('pointerdown', e => { held = e.target.closest('[data-tile]'); });
+    for (const event of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(event, () => { held = null; });
+    Sill.on('state', c => { if (c.shelf) held = null; if (open || c.island) draw(); }); Sill.on('mac', () => { if (open) draw(); });
     const redrawTile = k => { const n = $(`[data-tile^="${k}:"]`, board); if (n) { n._html = ''; n.innerHTML = draws(k); n._html = n.innerHTML; } };
     const draws = k => inside({ k }, s, Gadgets.facts());
     function press(k) {

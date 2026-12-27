@@ -172,6 +172,8 @@ enum SelfTest {
         check("opens only at the notch", door.contains(NSPoint(x: 756, y: 982)) && door.contains(NSPoint(x: 670, y: 960)) && !door.contains(NSPoint(x: 600, y: 975)) && !door.contains(NSPoint(x: 756, y: 940)) && edge.contains(NSPoint(x: 756, y: 982)) && !edge.contains(NSPoint(x: 756, y: 975)))
         check("tells battery news once", Island.powerNews(before: (0.21, false), now: (0.2, false)) == "Battery low, 20%" && Island.powerNews(before: (0.2, false), now: (0.19, false)) == nil && Island.powerNews(before: (0.5, false), now: (0.5, true)) == "Charging, 50%" && Island.powerNews(before: (0.21, true), now: (0.2, true)) == nil)
         check("notices new badges", Island.fresh(["/A/LINE.app": "2"], ["/A/LINE.app": "5"])?.1 == "LINE, 3 new" && Island.fresh(["/A/LINE.app": "5"], ["/A/LINE.app": "2"]) == nil && Island.fresh([:], ["/A/Mail.app": "1"])?.1 == "Mail, 1 new")
+        let strip: [String: Any] = ["kCGWindowLayer": 2_147_483_645, "kCGWindowOwnerPID": 1, "kCGWindowOwnerName": "LyricBar", "kCGWindowBounds": ["X": 0.0, "Y": 0.0, "Width": 1512.0, "Height": 33.0]]
+        check("sees a strip it cannot cover", Island.covered([strip], middle: 756, mine: 2) && !Island.covered([strip], middle: 756, mine: 1) && !Island.covered([strip.merging(["kCGWindowLayer": 25]) { $1 }], middle: 756, mine: 2))
         check("keeps each shelf file once", Island.shelf([["name": "a", "path": "/x/a"], ["name": "b", "path": "/x/b"]], adding: ["/x/b", "/x/c"]).compactMap { $0["path"] } == ["/x/b", "/x/c", "/x/a"])
         check("sends LyricBar only known links", LyricBar.link("fullscreen")?.absoluteString == "lyricbar://fullscreen" && LyricBar.link("offset?by=9") == nil, LyricBar.place?.path ?? "not installed")
         check("reads the volume", (Volume.read() ?? 0) >= 0 && (Volume.read() ?? 0) <= 1, Volume.read().map { "\($0)" } ?? "this output has none")
@@ -228,6 +230,10 @@ enum SelfTest {
 
         let panel = open("panel.html", "panel", NSSize(width: 356, height: 780))
         await wait(3)
+        // The app talks to its pages this way, so it has to arrive.
+        panel.send("state", ["notes": "sent by the app", "swatches": ["#123456"]])
+        await wait(0.5)
+        check("messages reach a page", await ask(panel, "Sill.state.notes") == "sent by the app", await ask(panel, "Sill.state.notes"))
         panel.send("panel", ["open": true, "focus": false])
         await wait(1.5)
         await picture(panel, "panel-home", folder)
@@ -261,6 +267,7 @@ enum SelfTest {
         island.send("island", ["mode": "open", "notch": 186, "top": 33, "room": 900])
         await wait(2.5)
         let tiles = Int(await ask(island, "document.querySelectorAll('[data-tile]').length")) ?? 0
+        check("the island can be seen", await ask(island, "getComputedStyle(document.querySelector('#i-board')).visibility + getComputedStyle(document.querySelector('.i-tiles')).opacity") == "visible1", await ask(island, "(()=>{const b=document.querySelector('#i-board'),t=document.querySelector('.i-tiles'),r=b.getBoundingClientRect();return [b.className,getComputedStyle(b).visibility,getComputedStyle(t).opacity,r.x,r.y,r.width,r.height,innerWidth,innerHeight,getComputedStyle(b.firstChild).transform].join(' ')})()"))
         check("the island opens with its tiles", tiles >= 8, tiles)
         await picture(island, "island", folder)
         island.send("island", ["mode": "notice", "notch": 186, "top": 33, "glyph": "timer", "text": "Your 10 minutes are up"])

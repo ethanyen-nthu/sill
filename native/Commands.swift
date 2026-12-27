@@ -150,7 +150,7 @@ enum Commands {
         case "sidePanel":
             app.island?.hide()
             app.panel?.toggle()
-        case "dragFile": host.view.dragFile = args["path"] as? String
+        case "dragFile": app.island?.point(at: args["path"] as? String)
         case "reveal":
             let path = try path(args)
             app.tuck()

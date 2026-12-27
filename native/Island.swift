@@ -6,7 +6,7 @@ import ApplicationServices
 @MainActor
 final class Island: NSObject, NSWindowDelegate {
     private enum Mode { case away, notice, open }
-    private let host = WebHost(page: "island.html", id: "island", clear: true)
+    let host = WebHost(page: "island.html", id: "island", clear: true)
     private let window = QuietPanel(size: NSSize(width: Island.width, height: 420))
     private var mode = Mode.away
     private var round = 0
@@ -15,23 +15,33 @@ final class Island: NSObject, NSWindowDelegate {
     private var news: Timer?
     private var near = 0
     private var far = 0
+    private var steps = 0
+    private var under = false
     private var dragSeen = NSPasteboard(name: .drag).changeCount
     /// Reasons to stay open while the pointer is elsewhere: typing, a shortcut, or a file on its way.
     private var holds: Set<String> = []
     private static let width: CGFloat = 740
     private static let noticeSize = NSSize(width: 420, height: 96)
     var showing: Bool { mode == .open }
+    private static let high = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+    /// Dragged files have a layer of their own, and a window above it is never offered them. Still above the menu bar.
+    private static let low = NSWindow.Level(rawValue: 101)
 
     override init() {
         super.init()
         // One step above full-screen lyrics and other notch apps, so an open island is never under them.
-        window.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        window.level = Island.high
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         window.contentView = host.holder
         window.delegate = self
         host.window = window
         host.view.takesFiles = { [weak self] paths in self?.keep(paths) }
-        host.view.dragging = { [weak self] on in self?.hold("drag", on) }
+        host.view.dragging = { [weak self] on in
+            self?.hold("drag", on)
+            self?.window.level = on ? Island.low : Island.high
+            // Dropping it elsewhere may have moved it, and then it is no longer here.
+            if !on { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.forgetMoved() } }
+        }
         sync()
     }
 
@@ -57,8 +67,6 @@ final class Island: NSObject, NSWindowDelegate {
         RunLoop.main.add(news, forMode: .common)
         self.news = news
     }
-
-    func send(_ event: String, _ payload: Any) { host.send(event, payload) }
 
     // MARK: Where it is
 
@@ -94,6 +102,22 @@ final class Island: NSObject, NSWindowDelegate {
         return ["notch": Double(notch?.width ?? 0), "top": Double(notch?.height ?? 30), "room": Double(screen.visibleFrame.height)]
     }
 
+    /// Some apps, such as LyricBar, keep a strip in a system layer above every window. The top row then moves below it.
+    private var covered: Bool {
+        guard let screen, let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+        return Island.covered(list, middle: screen.frame.midX, mine: ProcessInfo.processInfo.processIdentifier)
+    }
+
+    static func covered(_ windows: [[String: Any]], middle: CGFloat, mine: Int32) -> Bool {
+        windows.contains { window in
+            guard let layer = window["kCGWindowLayer"] as? Int, layer > high.rawValue, (window["kCGWindowOwnerPID"] as? Int).map(Int32.init) != mine,
+                  window["kCGWindowOwnerName"] as? String != "Window Server", (window["kCGWindowAlpha"] as? Double ?? 1) > 0.05,
+                  let box = window["kCGWindowBounds"] as? [String: Any], let x = box["X"] as? Double, let y = box["Y"] as? Double,
+                  let width = box["Width"] as? Double, let height = box["Height"] as? Double else { return false }
+            return y < 5 && height < 90 && x < Double(middle) && x + width > Double(middle) && width > 220
+        }
+    }
+
     // MARK: Opening and closing
 
     private func watch() {
@@ -103,14 +127,20 @@ final class Island: NSObject, NSWindowDelegate {
         if mode == .open {
             let inside = window.frame.insetBy(dx: 14, dy: 10).contains(mouse) || door.contains(mouse)
             far = inside || pressed || !holds.isEmpty ? 0 : far + 1
-            if far > 4 { hide() }
+            if far > 4 { hide(); return }
+            // A strip can come or go while the island is open, LyricBar's own button included.
+            steps += 1
+            if steps % 6 == 0 {
+                let now = covered
+                if now != under { under = now; host.send("island", ["mode": "cover", "covered": now]) }
+            }
             return
         }
         let board = NSPasteboard(name: .drag)
         if !pressed { dragSeen = board.changeCount }
         let files = pressed && board.changeCount != dragSeen && board.types?.contains(.fileURL) == true
         near = door.contains(mouse) && (!pressed || files) ? near + 1 : 0
-        if near == Island.patience(Island.settings["wait"] as? String) { show() }
+        if near == Island.patience(Island.settings["wait"] as? String) { show(forFiles: files) }
     }
 
     /// How long the pointer rests on the notch first, in steps of 0.08 s.
@@ -118,13 +148,14 @@ final class Island: NSObject, NSWindowDelegate {
 
     func toggle() { if showing { hide() } else { show(byKey: true) } }
 
-    func show(byKey: Bool = false) {
+    func show(byKey: Bool = false, forFiles: Bool = false) {
         guard mode != .open, !Breaks.showing, !StandBy.showing else { return }
         mode = .open
         round += 1
         far = 0
         holds = byKey ? ["key"] : []
         window.ignoresMouseEvents = false
+        window.level = forFiles ? Island.low : Island.high
         place(NSSize(width: Island.width, height: height))
         window.alphaValue = 1
         if byKey {
@@ -132,7 +163,8 @@ final class Island: NSObject, NSWindowDelegate {
             window.makeFirstResponder(host.view)
         } else { window.orderFrontRegardless() }
         host.send("badges", Badges.latest)
-        host.send("island", shape.merging(["mode": "open", "focus": byKey]) { $1 })
+        under = covered
+        host.send("island", shape.merging(["mode": "open", "focus": byKey, "covered": under]) { $1 })
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
     }
 
@@ -172,6 +204,18 @@ final class Island: NSObject, NSWindowDelegate {
         App.shared.change(["shelf": Island.shelf(old, adding: paths)])
     }
 
+    private var carried = ""
+    func point(at path: String?) {
+        host.view.dragFile = path
+        if let path { carried = path }
+    }
+
+    private func forgetMoved() {
+        let old = Store.shared.state["shelf"] as? [[String: String]] ?? []
+        guard !carried.isEmpty, !FileManager.default.fileExists(atPath: carried), old.contains(where: { $0["path"] == carried }) else { return }
+        App.shared.change(["shelf": old.filter { $0["path"] != carried }])
+    }
+
     static func shelf(_ old: [[String: String]], adding paths: [String]) -> [[String: String]] {
         let new = paths.map { ["name": FileManager.default.displayName(atPath: $0), "path": $0] }
         return Array((new + old.filter { !paths.contains($0["path"] ?? "") }).prefix(24))
@@ -185,6 +229,7 @@ final class Island: NSObject, NSWindowDelegate {
         mode = .notice
         round += 1
         window.ignoresMouseEvents = true
+        window.level = Island.high
         place(Island.noticeSize)
         window.alphaValue = 1
         window.orderFrontRegardless()

@@ -55,8 +55,9 @@ final class ClickThroughWebView: WKWebView {
         item.setDraggingFrame(NSRect(x: spot.x - 24, y: spot.y - 24, width: 48, height: 48), contents: icon)
         dragging?(true)
         beginDraggingSession(with: [item], event: start, source: source)
-        // WebKit still thinks the button is down, so it is told otherwise.
-        super.mouseUp(with: event)
+        // WebKit still thinks the button is down. It hears of a release far outside the page, so this is not a click on the file.
+        if let up = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: -500, y: -500), modifierFlags: [], timestamp: event.timestamp, windowNumber: event.windowNumber,
+                                       context: nil, eventNumber: event.eventNumber, clickCount: 1, pressure: 0) { super.mouseUp(with: up) }
     }
 }
 
@@ -144,7 +145,7 @@ final class WebHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
 
     func send(_ event: String, _ payload: Any) {
-        view.evaluateJavaScript("window.Sill && Sill.receive(\(jsonString(event)), \(jsonString(payload)))", completionHandler: nil)
+        view.evaluateJavaScript("typeof Sill === 'undefined' || Sill.receive(\(jsonString(event)), \(jsonString(payload)))", completionHandler: nil)
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
