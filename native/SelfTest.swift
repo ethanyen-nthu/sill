@@ -350,7 +350,7 @@ enum SelfTest {
         try? files.createDirectory(at: box, withIntermediateDirectories: true)
         try? Claude.listener(inbox: box.path).write(to: script, atomically: true, encoding: .utf8)
         var spoken = ""
-        func run(_ means: String, _ text: String) async -> Int32 {
+        @Sendable @MainActor func run(_ means: String, _ text: String) async -> Int32 {
             let job = Process(), pipe = Pipe()
             job.executableURL = URL(fileURLWithPath: "/bin/sh")
             job.arguments = ["-c", Claude.quoted(script.path) + " " + means]

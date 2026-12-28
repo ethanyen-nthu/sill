@@ -12,13 +12,13 @@ make_key() {
   mkdir -p "$KEEP" && openssl rand -hex 24 >"$KEEP/password" || return 1
   local pass; pass="$(cat "$KEEP/password")"
   printf '[req]\ndistinguished_name=n\nx509_extensions=e\nprompt=no\n[n]\nCN=Sill on this Mac\n[e]\nbasicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,codeSigning\n' >"$TEMP/key.conf"
-  openssl req -x509 -newkey rsa:2048 -nodes -days 7300 -config "$TEMP/key.conf" -keyout "$TEMP/key.pem" -out "$TEMP/cert.pem" 2>/dev/null &&
+  openssl req -x509 -newkey rsa:2048 -nodes -days 7300 -config "$TEMP/key.conf" -keyout "$TEMP/key.pem" -out "$TEMP/cert.pem" 2>"$TEMP/openssl.txt" &&
     openssl pkcs12 -export -inkey "$TEMP/key.pem" -in "$TEMP/cert.pem" -out "$TEMP/key.p12" -passout "pass:$pass" &&
     security create-keychain -p "$pass" "$CHAIN" &&
     security set-keychain-settings "$CHAIN" &&
     security unlock-keychain -p "$pass" "$CHAIN" &&
     security import "$TEMP/key.p12" -k "$CHAIN" -P "$pass" -T /usr/bin/codesign >/dev/null &&
-    security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$CHAIN" >/dev/null 2>&1 &&
+    security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$CHAIN" >/dev/null &&
     cp "$TEMP/cert.pem" "$KEEP/cert.pem"
 }
 

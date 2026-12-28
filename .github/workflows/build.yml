@@ -25,6 +25,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./build.sh universal
+      - name: A key of its own keeps the same signature
+        run: |
+          export SILL_SIGNING="$PWD/keys"; mkdir work
+          cp -R build/Sill.app one.app && cp -R build/Sill.app two.app && echo changed > two.app/Contents/Resources/new.txt
+          bash -x ./sign.sh one.app work 2>&1 | grep -v -i pass || true
+          ./sign.sh two.app work
+          cat work/openssl.txt
+          codesign -d -r- one.app 2>/dev/null | tee one.txt
+          codesign -d -r- two.app 2>/dev/null > two.txt
+          grep -q 'certificate' one.txt
+          cmp one.txt two.txt
+          codesign --verify -R="=$(sed 's/designated => //' one.txt)" two.app
+          [ "$(codesign -dvvv one.app 2>&1 | grep ^CDHash)" != "$(codesign -dvvv two.app 2>&1 | grep ^CDHash)" ]
       - name: Self-test
         # Draws every screen and tries every part that needs no permission, on a real Mac.
         run: |
@@ -35,15 +48,6 @@ jobs:
           cat shots/report.txt
           rm -rf shots/Data shots/Desk
         timeout-minutes: 6
-      - name: A key of its own keeps the same signature
-        run: |
-          export SILL_SIGNING="$PWD/keys"; mkdir work
-          cp -R build/Sill.app one.app && cp -R build/Sill.app two.app && echo changed > two.app/Contents/Resources/new.txt
-          ./sign.sh one.app work && ./sign.sh two.app work
-          codesign -d -r- one.app 2>/dev/null | tee one.txt; codesign -d -r- two.app 2>/dev/null > two.txt
-          grep -q 'certificate' one.txt && cmp one.txt two.txt
-          codesign --verify -R="$(sed 's/designated => //' one.txt)" two.app
-          [ "$(codesign -dvvv one.app 2>&1 | grep ^CDHash)" != "$(codesign -dvvv two.app 2>&1 | grep ^CDHash)" ]
       - name: Package
         run: |
           ditto -c -k --keepParent build/Sill.app Sill.zip
