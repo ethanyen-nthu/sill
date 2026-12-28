@@ -24,7 +24,7 @@ lipo -create "${PARTS[@]}" -output "$APP/Contents/MacOS/Sill"
 
 cp Info.plist "$APP/Contents/"
 cp -R ui looks licenses Sill.icns LICENSE "$APP/Contents/Resources/"
-codesign --force --sign - "$APP"
+if [ "${1:-}" = install ]; then ./sign.sh "$APP" build; else codesign --force --sign - "$APP"; fi
 echo "Built $APP"
 
 if [ "${1:-}" = install ]; then

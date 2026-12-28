@@ -14,7 +14,7 @@ enum Commands {
         "look", "background", "style", "gadgets", "positions", "notes", "todos", "clock", "weather", "myLooks",
         "everySpace", "gadgetsHidden", "panelSide", "panelEdge", "panelKey", "pins", "folders",
         "windowKeys", "windowModifier", "windowGap", "world", "countdown", "frame", "dayNight", "keys", "workspaces", "clipboard", "seen", "focus", "fresh", "filesAsked",
-        "habits", "breaks", "standBy", "swatches", "links", "engine", "island", "shelf", "apps", "claude",
+        "habits", "breaks", "standBy", "swatches", "links", "engine", "island", "shelf", "apps", "claude", "makeRoom",
     ]
 
     static func run(_ command: String, _ args: [String: Any], from host: WebHost) throws -> Any? {
@@ -152,6 +152,7 @@ enum Commands {
         case "claude": return Claude.snapshot()
         case "claudeConnect": try Claude.connect(args["on"] as? Bool ?? false)
         case "claudeLine": try Claude.line(args["on"] as? Bool ?? false)
+        case "claudeAnswer": try Claude.answer(args["id"] as? String ?? "", args["allow"] as? Bool ?? false)
         case "claudeOpen":
             app.tuck()
             try Claude.open()

@@ -44,6 +44,9 @@ enum NowPlaying {
         return latest
     }
 
+    /// The next look asks again, however soon it is.
+    static func refresh() { lastAsked = .distantPast; _ = read() }
+
     static func press(_ action: String) {
         let commands = ["playpause": "playpause", "next": "next track", "previous": "previous track"]
         guard let player, let command = commands[action] else { return }

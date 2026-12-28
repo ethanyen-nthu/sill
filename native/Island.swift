@@ -42,6 +42,9 @@ final class Island: NSObject, NSWindowDelegate {
             // Dropping it elsewhere may have moved it, and then it is no longer here.
             if !on { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.forgetMoved() } }
         }
+        for name in ["com.spotify.client.PlaybackStateChanged", "com.apple.Music.playerInfo"] {
+            DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name(name), object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.songChanged() } }
+        }
         sync()
     }
 
@@ -57,6 +60,7 @@ final class Island: NSObject, NSWindowDelegate {
         news?.invalidate()
         watcher = nil
         news = nil
+        MediaKeys.sync()
         guard Island.on else { hide(); rest(); return }
         let watcher = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.watch() } }
         watcher.tolerance = 0.03
@@ -86,6 +90,42 @@ final class Island: NSObject, NSWindowDelegate {
         // The pointer can rest exactly on the top edge, which a rectangle does not contain.
         if let notch { return NSRect(x: notch.minX, y: notch.minY + 2, width: notch.width, height: notch.height + 2) }
         return NSRect(x: frame.midX - 110, y: frame.maxY - 2, width: 220, height: 6)
+    }
+
+    // MARK: Music beside the notch
+
+    private static let ear: CGFloat = 38
+    private var song: [String: Any] = [:]
+    private var ears = false
+
+    /// The players say so themselves when something changes. The details follow a moment later.
+    private func songChanged() {
+        guard Island.on else { return }
+        NowPlaying.refresh()
+        for wait in [0.7, 1.8] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.listen() } }
+    }
+
+    private func listen() {
+        guard Island.settings["beside"] as? Bool ?? true else { song = [:]; rested(); return }
+        let now = NowPlaying.read()
+        if !NSDictionary(dictionary: now).isEqual(to: song) { song = now; host.send("song", now) }
+        rested()
+    }
+    private func rested() { if mode == .away, !folding { rest() } }
+
+    private var wantsEars: Bool {
+        guard Island.settings["beside"] as? Bool ?? true, song["playing"] as? Bool ?? false, let screen, Island.notch(of: screen) != nil else { return false }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return !Island.covered(list, middle: screen.frame.midX, mine: ProcessInfo.processInfo.processIdentifier) && !Island.fullScreen(list, screen.frame.size, inset: screen.safeAreaInsets.top)
+    }
+
+    /// A film or a full-screen app fills everything below the camera. Nothing should sit beside it then.
+    static func fullScreen(_ windows: [[String: Any]], _ size: NSSize, inset: CGFloat) -> Bool {
+        windows.contains { window in
+            guard window["kCGWindowLayer"] as? Int == 0, let box = window["kCGWindowBounds"] as? [String: Any], let x = box["X"] as? Double, let y = box["Y"] as? Double,
+                  let width = box["Width"] as? Double, let height = box["Height"] as? Double else { return false }
+            return abs(x) < 1 && width >= Double(size.width) - 1 && y <= Double(inset) && y + height >= Double(size.height) - 1
+        }
     }
 
     private var screen: NSScreen? { NSScreen.screens.first { Island.notch(of: $0) != nil } ?? NSScreen.screens.first }
@@ -123,7 +163,7 @@ final class Island: NSObject, NSWindowDelegate {
     private func watch() {
         guard let screen else { return }
         let mouse = NSEvent.mouseLocation, pressed = NSEvent.pressedMouseButtons != 0
-        let door = Island.door(frame: screen.frame, notch: Island.notch(of: screen))
+        let door = Island.door(frame: screen.frame, notch: Island.notch(of: screen)).insetBy(dx: ears && mode == .away ? -Island.ear : 0, dy: 0)
         if mode == .open {
             let inside = window.frame.insetBy(dx: 14, dy: 10).contains(mouse) || door.contains(mouse)
             far = inside || pressed || !holds.isEmpty ? 0 : far + 1
@@ -211,14 +251,15 @@ final class Island: NSObject, NSWindowDelegate {
 
     /// Closed: only the glow is left, or nothing at all. It never takes a click.
     private func rest() {
-        guard shining != nil, let screen, !Breaks.showing, !StandBy.showing else { window.orderOut(nil); return }
+        ears = wantsEars
+        guard shining != nil || ears, let screen, !Breaks.showing, !StandBy.showing else { ears = false; window.orderOut(nil); return }
         window.ignoresMouseEvents = true
         window.level = Island.high
         let notch = Island.notch(of: screen)
-        place(NSSize(width: (notch?.width ?? 180) + 160, height: (notch?.height ?? 4) + 60))
+        place(NSSize(width: (notch?.width ?? 180) + 160 + (ears ? Island.ear * 2 : 0), height: (notch?.height ?? 4) + 60))
         window.alphaValue = 1
         window.orderFrontRegardless()
-        host.send("island", shape.merging(["mode": "rest", "covered": covered]) { $1 })
+        host.send("island", shape.merging(["mode": "rest", "covered": covered, "ear": ears ? Double(Island.ear) : 0]) { $1 })
     }
 
     /// The page knows how tall its tiles are.
@@ -265,6 +306,7 @@ final class Island: NSObject, NSWindowDelegate {
     func notice(_ glyph: String, _ text: String, path: String = "") {
         guard Island.on, mode != .open, !Breaks.showing, !StandBy.showing else { return }
         mode = .notice
+        metering = false
         folding = false
         round += 1
         window.ignoresMouseEvents = true
@@ -280,6 +322,30 @@ final class Island: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Volume or brightness, while its key is pressed.
+    func meter(_ kind: String, _ value: Double) {
+        guard mode != .open else { host.send("meter", ["kind": kind, "value": value]); return }
+        guard Island.on, !Breaks.showing, !StandBy.showing else { return }
+        round += 1
+        if mode != .notice || !metering {
+            window.ignoresMouseEvents = true
+            window.level = Island.high
+            place(Island.noticeSize)
+            window.alphaValue = 1
+            window.orderFrontRegardless()
+        }
+        mode = .notice
+        metering = true
+        folding = false
+        host.send("island", shape.merging(["mode": "meter", "kind": kind, "value": value]) { $1 })
+        let mine = round
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, self.round == mine else { return }
+            self.hide()
+        }
+    }
+    private var metering = false
+
     private var power: (level: Double, charging: Bool)?
     private var told: Set<String> = []
     private var track = ""
@@ -287,7 +353,8 @@ final class Island: NSObject, NSWindowDelegate {
 
     private func look() {
         beats += 1
-        if mode == .away, !folding, shining != nil { rest() }
+        if Island.settings["beside"] as? Bool ?? true { listen() } else { rested() }
+        MediaKeys.sync()
         if Island.wants("badges") || mode == .open || (Store.shared.dict("apps").values.contains { ($0 as? [String: Any])?["glow"] as? Bool ?? false }) {
             let before = Badges.latest, now = Badges.read()
             if now != before {

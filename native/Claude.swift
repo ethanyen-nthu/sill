@@ -5,7 +5,20 @@ import AppKit
 /// Nothing is connected until someone presses Connect, and Disconnect takes every line out again.
 @MainActor
 enum Claude {
-    struct Session { var project = "", state = "", since = Date(), host = "", tokens = 0, size = 0, transcript = "" }
+    struct Session {
+        var project = "", state = "", since = Date(), host = "", tokens = 0, size = 0, transcript = ""
+        /// When the last hook spoke. Newer lines in the session's own file count for more.
+        var told = Date.distantPast
+        /// What it is waiting for, when only the file says so.
+        var wants = ""
+    }
+    /// A question from Claude Code that can be answered here. Claude shows the same question itself, and the first answer counts.
+    struct Permit { var session = "", project = "", tool = "", detail = "", whole = true, input = NSDictionary(), since = Date() }
+    private(set) static var permits: [String: Permit] = [:]
+    private static var heardAt = Date.distantPast
+    private static var byHook = false
+    private static var ended: [String: Date] = [:]
+    private static var beat = 0
     private(set) static var sessions: [String: Session] = [:]
     private static var usage: [String: Any] = [:]
     private static var usageAt = Date.distantPast
@@ -22,14 +35,18 @@ enum Claude {
 
     /// Which moments to hear about, and what each one means here.
     static let moments: [(event: String, matcher: String?, means: String)] = [
-        ("UserPromptSubmit", nil, "prompt"), ("PostToolUse", nil, "tool"), ("PreToolUse", "AskUserQuestion|ExitPlanMode", "ask"), ("PermissionRequest", nil, "ask"),
+        ("UserPromptSubmit", nil, "prompt"), ("PostToolUse", nil, "tool"), ("PreToolUse", "AskUserQuestion|ExitPlanMode", "ask"), ("PermissionRequest", nil, "permit"),
         ("Notification", "permission_prompt|elicitation_dialog|agent_needs_input", "ask"), ("Elicitation", nil, "ask"), ("Stop", nil, "done"), ("StopFailure", nil, "fail"), ("SessionEnd", nil, "end"),
     ]
 
     static func adding(_ command: String, to settings: [String: Any]) -> [String: Any] {
         var out = removing(command, from: settings), hooks = out["hooks"] as? [String: Any] ?? [:]
         for moment in moments {
-            var group: [String: Any] = ["hooks": [["type": "command", "command": "\(command) \(moment.means)", "async": true, "timeout": 10] as [String: Any]]]
+            // Only the permission question waits for an answer. Everything else runs beside Claude and never slows it down.
+            let waits = moment.means == "permit"
+            var line: [String: Any] = ["type": "command", "command": "\(command) \(moment.means)", "timeout": waits ? 600 : 10]
+            if !waits { line["async"] = true }
+            var group: [String: Any] = ["hooks": [line]]
             if let matcher = moment.matcher { group["matcher"] = matcher }
             hooks[moment.event] = (hooks[moment.event] as? [Any] ?? []) + [group]
         }
@@ -87,6 +104,7 @@ enum Claude {
             now = removing(command, from: now)
             if (now["statusLine"] as? [String: Any])?["command"] as? String == "\(command) status" { now.removeValue(forKey: "statusLine") }
             sessions = [:]
+            for id in permits.keys { drop(id) }
             App.shared.island?.glow("claude", nil)
         }
         try write(now)
@@ -121,9 +139,20 @@ enum Claude {
         umask 077
         case "$1" in
           tool) [ -e "$inbox/asking" ] || exit 0 ;;
-          ask) : > "$inbox/asking" ;;
+          ask|permit) : > "$inbox/asking" ;;
         esac
+        [ "$1" = permit ] && : > "$inbox/$$.hold"
         { printf '%s\\n' "$__CFBundleIdentifier"; /bin/cat; } > "$inbox/$$.part" && /bin/mv "$inbox/$$.part" "$inbox/$$.$1"
+        [ "$1" = permit ] || exit 0
+        # Claude shows its own question meanwhile. Sill takes the .hold file away once that has been answered.
+        count=0
+        while [ -e "$inbox/$$.hold" ] && [ $count -lt 1900 ]; do
+          if [ -e "$inbox/$$.answer" ]; then /bin/cat "$inbox/$$.answer"; exit 0; fi
+          count=$((count + 1))
+          if [ $((count % 20)) -eq 0 ] && [ -z "$SILL_TEST" ]; then /usr/bin/pgrep -qx Sill || exit 0; fi
+          kill -0 $PPID 2>/dev/null || exit 0
+          /bin/sleep 0.3
+        done
         exit 0
 
         """
@@ -142,7 +171,14 @@ enum Claude {
         // Whatever arrived while Sill was closed is old news.
         for file in waiting() { try? FileManager.default.removeItem(at: file) }
         try? FileManager.default.removeItem(at: folder.appendingPathComponent("asking"))
+        sweep(olderThan: 0)
         try? prepare()
+        // A newer Sill may listen to more. Only someone who already connected gets the new lines.
+        if let now = try? settings() {
+            let wanted = adding(command, to: now)
+            if !NSDictionary(dictionary: wanted).isEqual(to: now) { try? write(wanted) }
+        }
+        ClaudeFiles.reset()
         let timer = Timer(timeInterval: 0.6, repeats: true) { _ in MainActor.assumeIsolated { read() } }
         timer.tolerance = 0.2
         RunLoop.main.add(timer, forMode: .common)
@@ -151,9 +187,14 @@ enum Claude {
         tell()
     }
 
-    private static let kinds: Set<String> = ["prompt", "tool", "ask", "done", "fail", "end", "status", "part"]
+    private static let kinds: Set<String> = ["prompt", "tool", "ask", "permit", "done", "fail", "end", "status", "part"]
     private static func waiting() -> [URL] {
         ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []).filter { kinds.contains($0.pathExtension) }
+    }
+    /// Answers and waiting marks nobody came back for.
+    private static func sweep(olderThan age: Double) {
+        for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        where ["hold", "answer"].contains(file.pathExtension) && Date().timeIntervalSince(date(file)) >= age { try? FileManager.default.removeItem(at: file) }
     }
     private static func date(_ file: URL) -> Date { (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast }
 
@@ -163,8 +204,19 @@ enum Claude {
             let data = try? Data(contentsOf: file)
             try? FileManager.default.removeItem(at: file)
             guard let data, let cut = data.firstIndex(of: 10), let said = (try? JSONSerialization.jsonObject(with: data[(cut + 1)...])) as? [String: Any] else { continue }
+            if file.pathExtension == "permit" { asked(file.deletingPathExtension().lastPathComponent, said) }
             heard(file.pathExtension, said, host: String(decoding: data[..<cut], as: UTF8.self))
             news = true
+        }
+        beat += 1
+        if beat % 3 == 1, ClaudeFiles.look(all: beat % 15 == 1) { news = true }
+        if beat % 100 == 2 {
+            sweep(olderThan: 900)
+            ClaudeFiles.findLimits(newerThan: usageAt) { at, data in
+                guard connected, at > usageAt else { return }
+                try? data.write(to: usageFile, options: .atomic)
+                try? FileManager.default.setAttributes([.modificationDate: at], ofItemAtPath: usageFile.path)
+            }
         }
         var fresh = usageFile
         fresh.removeAllCachedResourceValues()
@@ -181,7 +233,7 @@ enum Claude {
         switch means {
         case "prompt": return "working"
         case "tool": return now == "asking" ? "working" : now.isEmpty ? "working" : now
-        case "ask": return "asking"
+        case "ask", "permit": return "asking"
         case "done": return "done"
         case "fail": return "stopped"
         case "end": return nil
@@ -201,7 +253,16 @@ enum Claude {
         }
         var session = sessions[id] ?? Session()
         let before = session.state
-        guard let state = next(before, means) else { sessions.removeValue(forKey: id); light(); return }
+        heardAt = Date()
+        byHook = true
+        switch means {
+        case "tool": for (key, permit) in permits where permit.session == id && permit.tool == said["tool_name"] as? String && permit.input.isEqual(said["tool_input"]) { drop(key) }
+        case "ask", "permit": break
+        default: for (key, permit) in permits where permit.session == id { drop(key) }
+        }
+        guard let state = next(before, means) else { sessions.removeValue(forKey: id); ended[id] = Date(); light(); return }
+        session.told = Date()
+        session.wants = ""
         session.state = state
         if state != before { session.since = Date() }
         if let place = said["cwd"] as? String { session.project = (place as NSString).lastPathComponent }
@@ -213,20 +274,114 @@ enum Claude {
         // Old sessions that never said goodbye.
         sessions = sessions.filter { Date().timeIntervalSince($0.value.since) < 86400 }
         light()
-        guard state != before || means == "done", state != "working", Store.shared.dict("claude")["words"] as? Bool ?? true else { return }
+        if state != before || means == "done" { announce(session, limit: said["error"] as? String == "rate_limit") }
+    }
+
+    private static func announce(_ session: Session, limit: Bool = false) {
+        let state = session.state
+        guard ["asking", "done", "stopped"].contains(state), Store.shared.dict("claude")["words"] as? Bool ?? true else { return }
         let name = session.project.isEmpty ? "" : " in \(session.project)"
-        let limit = said["error"] as? String == "rate_limit"
         App.shared.island?.notice("claude", state == "done" ? "Claude is done\(name)" : state == "asking" ? "Claude needs you\(name)" : limit ? "Claude reached a limit" : "Claude stopped\(name)")
     }
 
+    /// Takes in what a session's own file says. True when something changed.
+    static func settle(_ id: String, _ reading: ClaudeReading, _ path: String, old: Bool) -> Bool {
+        if let over = ended[id] {
+            if reading.at <= over.addingTimeInterval(2) { return false }
+            ended.removeValue(forKey: id)
+        }
+        var session = sessions[id] ?? Session()
+        let before = session.state
+        // Sessions from before Sill opened are listed, not announced.
+        let past = old || (before.isEmpty && Date().timeIntervalSince(reading.at) > 60)
+        session.transcript = path
+        if reading.tokens > 0 { session.tokens = reading.tokens }
+        if !reading.project.isEmpty { session.project = reading.project }
+        if session.host.isEmpty { session.host = reading.host }
+        // What a hook said a moment ago is fresher than the file, and a finished turn is told once.
+        if reading.at > session.told.addingTimeInterval(1), !(before == "idle" && reading.state == "done" && reading.at <= session.since) {
+            session.state = past && (["done", "stopped"].contains(reading.state) || Date().timeIntervalSince(reading.at) > 1800) ? "idle" : reading.state
+            session.wants = reading.wants
+            if session.state != before { session.since = reading.at }
+            if reading.state != "asking" { for (key, permit) in permits where permit.session == id { drop(key) } }
+        }
+        heardAt = max(heardAt, reading.at)
+        sessions[id] = session
+        if session.state != before {
+            light()
+            if !past { announce(session) }
+        }
+        return true
+    }
+
+    /// Nothing written for half an hour: it is not working any more.
+    static func forget(_ id: String) -> Bool {
+        guard sessions[id]?.state == "working" else { return false }
+        sessions[id]?.state = "idle"
+        return true
+    }
+
+    // MARK: Answering
+
+    private static func asked(_ id: String, _ said: [String: Any]) {
+        guard Store.shared.dict("claude")["answer"] as? Bool ?? true, let session = said["session_id"] as? String, let tool = said["tool_name"] as? String else { drop(id); return }
+        let input = said["tool_input"] as? [String: Any] ?? [:], (detail, whole) = describe(tool, input)
+        permits[id] = Permit(session: session, project: ((said["cwd"] as? String ?? "") as NSString).lastPathComponent, tool: tool, detail: detail, whole: whole, input: input as NSDictionary)
+    }
+
+    /// Everything Claude wants to do, word for word. Nothing is left out without saying so, and then it cannot be allowed from here.
+    static func describe(_ tool: String, _ input: [String: Any], room: Int = 6000) -> (String, Bool) {
+        var text = ""
+        if tool == "Bash", input.keys.allSatisfy({ ["command", "description", "timeout"].contains($0) }) { text = input["command"] as? String ?? "" }
+        if text.isEmpty {
+            let keys = input.keys.sorted { ($0.contains("path") ? 0 : 1, $0) < ($1.contains("path") ? 0 : 1, $1) }
+            text = keys.map { key in
+                if let words = input[key] as? String { return "\(key): \(words)" }
+                let value = input[key] ?? "", data = JSONSerialization.isValidJSONObject(value) ? try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes]) : nil
+                return "\(key): " + (data.map { String(decoding: $0, as: UTF8.self) } ?? "\(value)")
+            }.joined(separator: "\n")
+        }
+        return text.count <= room ? (text, true) : (String(text.prefix(room)), false)
+    }
+
+    static func reply(_ allow: Bool) -> String {
+        let decision: [String: Any] = allow ? ["behavior": "allow"] : ["behavior": "deny", "message": "The user said no from Sill."]
+        let data = try? JSONSerialization.data(withJSONObject: ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": decision] as [String: Any]], options: .sortedKeys)
+        return data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
+
+    static func answer(_ id: String, _ allow: Bool) throws {
+        let gone = Problem(text: "Claude is no longer asking that")
+        guard let permit = permits[id], permit.whole || !allow else { throw gone }
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("\(id).hold").path) else { drop(id); tell(); throw gone }
+        let part = folder.appendingPathComponent("\(id).part")
+        try reply(allow).write(to: part, atomically: false, encoding: .utf8)
+        try FileManager.default.moveItem(at: part, to: folder.appendingPathComponent("\(id).answer"))
+        permits.removeValue(forKey: id)
+        if !permits.values.contains(where: { $0.session == permit.session }) {
+            sessions[permit.session]?.state = "working"
+            sessions[permit.session]?.told = Date()
+            sessions[permit.session]?.since = Date()
+        }
+        light()
+        tell()
+        // The script has read it long before then.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            for kind in ["hold", "answer"] { try? FileManager.default.removeItem(at: folder.appendingPathComponent("\(id).\(kind)")) }
+        }
+    }
+
+    /// Answered somewhere else, or over. The waiting script then ends without a word.
+    private static func drop(_ id: String) {
+        permits.removeValue(forKey: id)
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent("\(id).hold"))
+    }
+
+    // MARK: Context
+
     /// How full the conversation is: the size of what the last reply had to read.
     static func tokens(in path: String) -> Int? {
-        guard path.hasSuffix(".jsonl"), let file = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? file.close() }
-        let end = (try? file.seekToEnd()) ?? 0
-        try? file.seek(toOffset: end > 400_000 ? end - 400_000 : 0)
-        guard let data = try? file.readToEnd() else { return nil }
-        return tokens(lines: String(decoding: data, as: UTF8.self))
+        path.hasSuffix(".jsonl") ? tokens(lines: ClaudeFiles.tail(path, 400_000)) : nil
     }
 
     static func tokens(lines: String) -> Int? {
@@ -279,8 +434,10 @@ enum Claude {
     static var place: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") }
 
     static func snapshot() -> [String: Any] {
-        ["sessions": sessions.map { id, s in ["id": id, "project": s.project, "state": s.state, "since": s.since.timeIntervalSince1970 * 1000, "tokens": s.tokens, "size": s.size] as [String: Any] }
+        ["sessions": sessions.map { id, s in ["id": id, "project": s.project, "state": s.state, "since": s.since.timeIntervalSince1970 * 1000, "tokens": s.tokens, "size": s.size, "wants": s.wants] as [String: Any] }
             .sorted { ($0["since"] as? Double ?? 0) > ($1["since"] as? Double ?? 0) },
+         "asks": permits.sorted { $0.value.since < $1.value.since }.map { id, p in ["id": id, "session": p.session, "project": p.project, "tool": p.tool, "detail": p.detail, "whole": p.whole] as [String: Any] },
+         "heard": heardAt == .distantPast ? 0 : heardAt.timeIntervalSince1970 * 1000, "byHook": byHook,
          "usage": usage, "usageAt": usageAt == .distantPast ? 0 : usageAt.timeIntervalSince1970 * 1000, "path": place?.path ?? "", "usageFile": (usageFile.path as NSString).abbreviatingWithTildeInPath]
     }
 

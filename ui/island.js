@@ -7,6 +7,7 @@ const Island = (() => {
   // ---- What can go on it ----
   // Width and height count columns and rows. The board is eight columns wide.
   const TOOLS = {
+    sessions: { name: 'Claude Sessions', w: 4, h: 2 },
     claude: { name: 'Claude', w: 8, h: 1, tall: 3 },
     music: { name: 'Music', w: 4, h: 1 }, volume: { name: 'Volume', w: 2, h: 1 }, timer: { name: 'Timer', w: 2, h: 1 }, calc: { name: 'Calculator', w: 3, h: 2 },
     lyrics: { name: 'LyricBar', w: 3, h: 1 }, shelf: { name: 'File Shelf', w: 4, h: 1 }, todo: { name: 'To-do', w: 3, h: 2 }, notes: { name: 'Notes', w: 3, h: 2 }, clips: { name: 'Clipboard', w: 3, h: 2, icon: 'clipboard' },
@@ -27,7 +28,7 @@ const Island = (() => {
   const does = (...ids) => ids.map(id => ({ k: 'do', id })), tools = (...ks) => ks.map(k => ({ k }));
   const PANELS = {
     music: { name: 'Music', items: () => [...tools('music', 'volume', 'lyrics', 'timer'), ...does('standby')] },
-    claude: { name: 'Claude and Code', items: () => [...tools('claude', 'timer', 'clips', 'notes', 'stats')] },
+    claude: { name: 'Claude and Code', items: () => [...tools('claude', 'sessions', 'notes'), ...does('focus', 'awake')] },
     study: { name: 'Study', items: () => [...tools('todo', 'notes', 'timer'), ...does('focus', 'breaks'), ...tools('calc', 'events'), ...does('hideOthers', 'color'), ...tools('music'), ...does('awake')] },
     mac: { name: 'Mac Controls', items: () => [...tools('volume', 'stats'), ...does('dark', 'awake', 'focus', 'clean', 'hideOthers', 'showAll', 'gadgets', 'color')] },
     windows: { name: 'Windows', items: () => [...tools('windows'), ...does('hideOthers', 'showAll', 'clean', 'focus', 'awake', 'dark')] },
@@ -35,7 +36,7 @@ const Island = (() => {
     own: { name: 'Empty', items: () => [] },
   };
   // Sill already has a tile for what these apps do.
-  const helpers = path => path === Sill.lyricBar ? ['lyrics', 'music', 'volume'] : path === Sill.claude.path || path === 'claude' ? ['claude'] : ({ 'Spotify.app': ['music', 'volume'], 'Music.app': ['music', 'volume'], 'Calculator.app': ['calc'], 'Calendar.app': ['events'], 'Finder.app': ['shelf'], 'Weather.app': ['weather'] })[path.split('/').pop()] || [];
+  const helpers = path => path === Sill.lyricBar ? ['lyrics', 'music', 'volume'] : path === Sill.claude.path || path === 'claude' ? ['claude', 'sessions'] : ({ 'Spotify.app': ['music', 'volume'], 'Music.app': ['music', 'volume'], 'Calculator.app': ['calc'], 'Calendar.app': ['events'], 'Finder.app': ['shelf'], 'Weather.app': ['weather'] })[path.split('/').pop()] || [];
   /// The tiles someone arranged: the whole board, or the control panel they picked.
   const items = state => { const i = state.island; return i.show === 'panel' ? i.panels[i.panel] || (PANELS[i.panel] || PANELS.music).items() : i.items; };
   const withItems = (state, list) => { const i = state.island; return i.show === 'panel' ? { ...i, panels: { ...i.panels, [i.panel]: list } } : { ...i, items: list }; };
@@ -67,6 +68,7 @@ const Island = (() => {
     if (ends && ends <= now) return { name, value: '–', note: `Started over ${span(now - ends)} ago` };
     return { name, value: `${Math.round(data.used_percentage)}%`, part: data.used_percentage / 100, note: ends ? `${unit} ${Math.max(1, Math.min(count, count - Math.ceil((ends - now) / each) + 1))}/${count}, ${span(ends - now)} left` : '' };
   }
+  const dotColor = (s, state) => state === 'done' ? ` style="background:${esc(s.claude.doneColor)}"` : ['asking', 'stopped'].includes(state) ? ` style="background:${esc(s.claude.askColor)}"` : '';
   const STATES = { asking: 'Needs you', working: 'Working', done: 'Done', stopped: 'Stopped', idle: 'Ready' };
   function claudeNow() {
     const c = Sill.claude, all = c.sessions || [], s = ['asking', 'stopped', 'done', 'working'].map(k => all.find(x => x.state === k)).find(Boolean) || all[0], last = [...all].sort((a, b) => b.since - a.since).find(x => x.tokens);
@@ -74,10 +76,14 @@ const Island = (() => {
       meters: [limit('5-hour', c.usage?.five_hour, 5, 'hour', 36e5), limit('Weekly', c.usage?.seven_day, 7, 'day', 864e5), last ? { name: 'Context', value: short(last.tokens) + (last.size ? `/${short(last.size)}` : ''), part: last.size ? last.tokens / last.size : 0, note: last.project || 'This session' } : { name: 'Context', value: '–', note: 'Not known yet' }] };
   }
   const draw = {
+    sessions(s) {
+      const all = (Sill.claude.sessions || []).slice(0, 12);
+      return `<div class="i-list"><h3>Claude Sessions</h3>${all.length ? `<ul>${all.map(x => `<li><button data-claude title="Go to Claude"><i class="i-dot ${x.state}"${dotColor(s, x.state)}></i><span>${esc(x.project || 'Session')}</span><small>${x.wants && x.state === 'asking' ? esc(x.wants) : STATES[x.state] || ''}${x.since ? `, ${span(Date.now() - x.since)}` : ''}</small></button></li>`).join('')}</ul>` : `<p class="i-empty">${s.claude.on ? 'Sessions from the last 12 hours show here' : 'Connect Claude Code under Apps in Sill'}</p>`}</div>`;
+    },
     claude(s) {
       if (!s.claude.on) return `<div class="i-line">${icon('claude', 22)}${words('Claude', 'Connect it under Apps in Sill')}<button class="i-word" data-settings>Set Up</button></div>`;
       const { s: now, meters, old, busy } = claudeNow(), state = now?.state || '';
-      return `<div class="i-claude"><button data-claude title="Go to Claude"><i class="i-dot ${state}"${state === 'done' ? ` style="background:${esc(s.claude.doneColor)}"` : ['asking', 'stopped'].includes(state) ? ` style="background:${esc(s.claude.askColor)}"` : ''}></i><span class="i-text"><b>${STATES[state] || 'Claude'}</b><small>${esc(old || (busy > 1 ? `${busy} working` : now?.project) || 'No session yet')}</small></span></button>${meters.map(m => `<span class="i-meter"><span><b>${m.name}</b><em>${m.value}</em></span><i class="i-bar${m.part >= .9 ? ' full' : m.part >= .75 ? ' high' : ''}"><i style="transform:scaleX(${Math.min(1, m.part || 0)})"></i></i><small>${esc(m.note)}</small></span>`).join('')}</div>`;
+      return `<div class="i-claude"><button data-claude title="Go to Claude"><i class="i-dot ${state}"${dotColor(s, state)}></i><span class="i-text"><b>${STATES[state] || 'Claude'}</b><small>${esc(old || (busy > 1 ? `${busy} working` : (now?.state === 'asking' && now.wants) || now?.project) || 'Send Claude Code a message')}</small></span></button>${meters.map(m => `<span class="i-meter"><span><b>${m.name}</b><em>${m.value}</em></span><i class="i-bar${m.part >= .9 ? ' full' : m.part >= .75 ? ' high' : ''}"><i style="transform:scaleX(${Math.min(1, m.part || 0)})"></i></i><small>${esc(m.note)}</small></span>`).join('')}</div>`;
     },
     about(s, f, t) {
       const a = running.find(a => a.path === t.path), b = (act, name) => `<button class="i-word" data-act="${act}" data-pid="${a.pid}">${name}</button>`;
@@ -117,7 +123,7 @@ const Island = (() => {
 
   // Redraws only the tiles that changed, and never one that is being typed in.
   function render(root, state, facts, shape) {
-    if (!root.firstChild) root.innerHTML = `<div class="i-shape"></div><header class="i-top"><span class="i-day"></span><span class="i-power"></span></header><div class="i-find" role="search">${icon('search', 17)}<input id="i-query" placeholder="Search or type a command" aria-label="Search apps, windows and files, or type a command" role="combobox" aria-expanded="false" aria-controls="i-found" spellcheck="false" autocomplete="off"><button class="i-round" data-settings aria-label="Customize" title="Customize">${icon('sliders', 17)}</button></div><div class="i-tiles"></div><ul class="i-found" id="i-found" role="listbox" hidden></ul><p class="i-error" role="status"></p>`;
+    if (!root.firstChild) root.innerHTML = `<div class="i-shape"></div><header class="i-top"><span class="i-day"></span><span class="i-power"></span></header><div class="i-find" role="search">${icon('search', 17)}<input id="i-query" placeholder="Search or type a command" aria-label="Search apps, windows and files, or type a command" role="combobox" aria-expanded="false" aria-controls="i-found" spellcheck="false" autocomplete="off"><button class="i-round" data-settings aria-label="Customize" title="Customize">${icon('sliders', 17)}</button></div><div class="i-asks"></div><div class="i-tiles"></div><ul class="i-found" id="i-found" role="listbox" hidden></ul><p class="i-error" role="status"></p>`;
     const list = showing(state), cols = columns(list);
     root.classList.add('isle'); root.classList.toggle('no-search', !state.island.search); root.style.setProperty('--cols', cols); root.style.setProperty('--wide', `${cols * 82 + 28}px`); root.style.setProperty('--top', `${shape.top || 30}px`); root.style.setProperty('--room', `${shape.room || 900}px`);
     const colors = themeVars(state.style, state.background); root.style.setProperty('--accent', colors['--g-accent']); root.style.setProperty('--on-accent', colors['--g-on-accent']);
@@ -135,8 +141,17 @@ const Island = (() => {
       if (node._html === html || (node.contains(document.activeElement) && document.activeElement.matches('input, textarea')) || node === held) return;
       node._html = html; const scroll = $('.i-files, ul', node)?.scrollLeft; node.innerHTML = html; if (scroll) $('.i-files', node).scrollLeft = scroll;
     });
+    asks(root, state);
     const told = $('.i-error', root); if (told.textContent !== error) told.textContent = error;
     loadPictures(root);
+  }
+  // What Claude Code wants to do, in full, with a yes and a no. Without a hook there is only the way back to Claude.
+  function asks(root, s) {
+    const box = $('.i-asks', root), c = Sill.claude, on = s.claude.on && !root.closest('.mini-island'), list = on ? c.asks || [] : [], silent = on ? (c.sessions || []).filter(x => x.state === 'asking' && x.wants && !list.some(a => a.session === x.id)) : [];
+    const html = list.slice(0, 2).map(a => `<article data-ask="${esc(a.id)}"><h3>${icon('ask', 18)}<span>Claude wants to use ${esc(a.tool)}</span><small>${esc(a.project)}</small></h3><pre tabindex="0">${esc(a.detail)}</pre>${a.whole ? '' : '<p>This is too long to check here. Read all of it in Claude.</p>'}<div><button data-claude>Open Claude</button><span></span><button data-answer="no">Deny</button>${a.whole ? '<button class="yes" data-answer="yes">Allow</button>' : ''}</div></article>`).join('')
+      + (list.length > 2 ? `<p class="i-more">${list.length - 2} more after this</p>` : '')
+      + silent.slice(0, 2).map(x => `<article class="short"><h3>${icon('ask', 18)}<span>${esc(x.wants)}</span><small>${esc(x.project)}</small></h3><button data-claude>Open Claude</button></article>`).join('');
+    if (box._html !== html) { const seen = new Set($$('[data-ask]', box).map(n => n.dataset.ask)); box._html = html; box.innerHTML = html; for (const n of $$('[data-ask]', box)) n._at = seen.has(n.dataset.ask) ? 0 : performance.now(); }
   }
   // Results take the place of the tiles and keep their height, so nothing moves while someone types.
   const found = () => Find.matches(query, { apps: everyApp, windows, files }).slice(0, 12);
@@ -161,7 +176,7 @@ const Island = (() => {
   async function live(root) {
     await Sill.start();
     const s = Sill.state; if (!Sill.saved.island) Sill.patch({ island: s.island });
-    root.innerHTML = '<section id="i-board" aria-label="Island"></section><div id="i-glow"></div><aside class="isle i-notice" id="i-notice" role="status"><div class="i-shape"></div><p></p></aside>';
+    root.innerHTML = '<section id="i-board" aria-label="Island"></section><div id="i-ears"><i></i><span class="i-art"></span><span class="i-bars"><i></i><i></i><i></i><i></i></span></div><div id="i-glow"></div><aside class="isle i-notice" id="i-notice" role="status"><div class="i-shape"></div><p></p></aside>';
     const board = $('#i-board'), note = $('#i-notice'); let shape = { top: 32, notch: 186, room: 900 }, open = false, told = '', beat = 0, saving, before = .5;
     const has = k => showing(s).some(t => t.k === k); let asking;
     const draw = () => { render(board, s, Gadgets.facts(), shape); const h = Math.ceil(board.offsetHeight) + 26, w = board.offsetWidth + 56; if (`${w} ${h}` !== told) { told = `${w} ${h}`; Sill.call('islandSize', { height: h, width: w }); } fold(board); };
@@ -187,18 +202,27 @@ const Island = (() => {
     setInterval(() => { if (open) facts(); }, 2500);
     const shut = node => { if (!node.classList.contains('open')) return; node.classList.remove('open'); node.classList.add('closing'); setTimeout(() => node.classList.remove('closing'), 260); };
     Sill.on('island', e => {
-      if (e.top) shape = { ...shape, ...e }; held = null; if (e.mode !== 'rest') root.classList.remove('rest');
+      if (e.top) shape = { ...shape, ...e }; held = null; if (e.mode !== 'rest') root.classList.remove('rest', 'playing');
       if (e.mode === 'open') { open = true; board.classList.toggle('covered', !!e.covered); error = ''; clear(); note.classList.remove('open', 'closing'); draw(); void board.offsetHeight; board.classList.add('open'); if (e.focus) $(s.island.search ? '#i-query' : '.i-tiles button', board)?.focus({ preventScroll: true }); facts(); }
-      else if (e.mode === 'rest') { root.style.setProperty('--notch', `${shape.notch || 180}px`); root.style.setProperty('--nib', `${shape.notch ? shape.top : 4}px`); root.classList.toggle('rest', !open); root.classList.toggle('under', !!e.covered); }
+      else if (e.mode === 'rest') { root.style.setProperty('--notch', `${shape.notch || 180}px`); root.style.setProperty('--nib', `${shape.notch ? shape.top : 4}px`); root.classList.toggle('rest', !open); root.classList.toggle('under', !!e.covered); root.style.setProperty('--ear', `${e.ear || 0}px`); root.classList.toggle('playing', !!e.ear && !open); }
       else if (e.mode === 'cover') { board.classList.toggle('covered', e.covered); }
-      else if (e.mode === 'notice') {
+      else if (e.mode === 'meter') {
+        const v = Math.max(0, Math.min(1, e.value)), bar = $('.i-level i', note), glyph = e.kind === 'brightness' ? 'sun' : v ? 'volume' : 'mute';
+        board.classList.remove('open', 'closing'); open = false; note.style.setProperty('--top', `${shape.top}px`);
+        if (!bar || note._glyph !== glyph) { $('p', note).innerHTML = `${icon(glyph, 18)}<span class="i-level" role="meter" aria-label="${e.kind === 'brightness' ? 'Brightness' : 'Volume'}" aria-valuemin="0" aria-valuemax="100"><i></i></span>`; note._glyph = glyph; }
+        const level = $('.i-level', note); level.setAttribute('aria-valuenow', Math.round(v * 100)); level.firstChild.style.transform = `scaleX(${v})`;
+        if (!note.classList.contains('open')) { fold(note); void note.offsetHeight; note.classList.add('open'); }
+      } else if (e.mode === 'notice') {
         board.classList.remove('open', 'closing'); open = false; note.style.setProperty('--top', `${shape.top}px`); $('p', note).innerHTML = `${e.path && pictures.has(e.path) ? `<img src="${pictures.get(e.path)}" alt="">` : icon(e.glyph, 18)}<span>${esc(e.text)}</span>`; fold(note);
         if (e.path && !pictures.has(e.path)) Sill.call('icon', { path: e.path }).then(d => { if (d) { pictures.set(e.path, d); const g = $('p svg', note); if (g) g.outerHTML = `<img src="${d}" alt="">`; } }).catch(() => {});
         void note.offsetHeight; note.classList.add('open');
       } else { open = false; shut(board); shut(note); if (board.contains(document.activeElement)) document.activeElement.blur(); }
     });
     Sill.on('glow', g => { root.classList.toggle('glowing', !!g.color); if (g.color) root.style.setProperty('--glow', g.color); });
-    Sill.on('claude', () => { if (open && has('claude')) draw(); });
+    Sill.on('claude', () => { if (open) draw(); });
+    Sill.on('meter', m => { if (m.kind === 'volume') { level = m.value; if (open) draw(); } });
+    const wear = t => { const art = $('#i-ears .i-art'), src = /^(https:\/\/|data:image\/)/.test(t?.art || '') ? t.art : ''; const html = src ? `<img src="${esc(src)}" alt="">` : icon('music', 16); if (art._html !== html) { art._html = html; art.innerHTML = html; } };
+    Sill.on('song', wear); wear();
     Sill.on('badges', b => { badges = b; for (const t of $$('[data-tile]', board)) if (t.querySelector('[data-icon]')) t._html = ''; if (open) draw(); });
     // A tile is left alone while it is pressed. A drag to another app ends without telling the page.
     board.addEventListener('pointerdown', e => { held = e.target.closest('[data-tile]'); });
@@ -241,6 +265,11 @@ const Island = (() => {
       if (d.result) { picked = +d.result; search(board); choose(found()[picked]); }
       else if (d.act) { await ask('appAct', { action: d.act, pid: +d.pid }); setTimeout(facts, d.act === 'quit' ? 900 : 300); }
       else if (d.menu) ask('pressMenu', { path: d.appPath, steps: JSON.parse(d.menu) });
+      else if (d.answer) {
+        const card = e.target.closest('[data-ask]');
+        // A card that has only just appeared under the pointer is not answered by accident.
+        if (performance.now() - card._at > 600) await ask('claudeAnswer', { id: card.dataset.ask, allow: d.answer === 'yes' });
+      }
       else if ('claude' in d) ask('claudeOpen');
       else if (d.jump) ask('jump', { id: +d.jump });
       else if (d.open || d.file) ask('open', { path: d.open || d.file });
