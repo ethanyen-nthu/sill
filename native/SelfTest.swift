@@ -304,7 +304,8 @@ enum SelfTest {
         clock.close()
 
         let island = open("island.html", "island", NSSize(width: 740, height: 420))
-        await wait(3)
+        for _ in 0..<60 { if await ask(island, "document.querySelector('main')?.dataset.ready || ''") == "1" { break }; await wait(0.25) }
+        await wait(1)
         island.send("island", ["mode": "open", "notch": 186, "top": 33, "room": 900])
         await wait(2.5)
         let tiles = Int(await ask(island, "document.querySelectorAll('[data-tile]').length")) ?? 0

@@ -144,6 +144,7 @@ enum Commands {
         case "panelTone": app.panel?.setTone(dark: args["dark"] as? Bool ?? true)
         case "hidePanel": app.panel?.hide()
         case "island": app.island?.show(byKey: args["focus"] as? Bool ?? false)
+        case "islandReady": app.island?.ready()
         case "hideIsland": app.island?.hide()
         case "islandSize": app.island?.resize((args["height"] as? NSNumber)?.doubleValue ?? 0, width: (args["width"] as? NSNumber)?.doubleValue ?? 740)
         case "islandHold": app.island?.hold("typing", args["on"] as? Bool ?? false)

@@ -209,6 +209,13 @@ final class Island: NSObject, NSWindowDelegate {
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
     }
 
+    /// The page has just begun to listen, perhaps after the island was opened or lit.
+    func ready() {
+        host.send("glow", ["color": shining ?? ""])
+        host.send("song", song)
+        if mode == .open { host.send("island", shape.merging(["mode": "open", "focus": false, "covered": under]) { $1 }) } else if mode == .away, !folding { rest() }
+    }
+
     func hide() {
         guard mode != .away else { return }
         let before = mode
