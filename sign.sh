@@ -26,7 +26,18 @@ lasting() {
   [ -f "$KEEP/cert.pem" ] || make_key || return 1
   security unlock-keychain -p "$(cat "$KEEP/password")" "$CHAIN" || return 1
   local name; name="$(openssl x509 -in "$KEEP/cert.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')"
+  # codesign only finds keys in keychains on the search list, so this one joins it for a moment. The others stay on it throughout.
+  local others=() line
+  while IFS= read -r line; do
+    line="${line#*\"}"; line="${line%\"*}"
+    [ -n "$line" ] && [ "$line" != "$CHAIN" ] && others+=("$line")
+  done < <(security list-keychains -d user)
+  [ ${#others[@]} -gt 0 ] || return 1
+  security list-keychains -d user -s "${others[@]}" "$CHAIN" || return 1
   codesign --force --sign "$name" --keychain "$CHAIN" "$APP" && codesign --verify "$APP"
+  local result=$?
+  security list-keychains -d user -s "${others[@]}"
+  return $result
 }
 
 lasting || { echo "Signing the plain way"; codesign --force --sign - "$APP"; }
