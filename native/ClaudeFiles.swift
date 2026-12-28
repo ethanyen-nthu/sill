@@ -97,7 +97,7 @@ enum ClaudeFiles {
             var text = tail(file.path, 150_000)
             if !marksStarts, text.contains("\"call-started\"") { marksStarts = true }
             var reading = glean(text, now: now, marksStarts: marksStarts)
-            if reading == nil || reading?.tokens == 0 {
+            if reading == nil || (reading?.tokens == 0 && file.reading.tokens == 0) {
                 text = tail(file.path, 1_500_000)
                 reading = glean(text, now: now, marksStarts: marksStarts) ?? reading
             }

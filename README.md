@@ -12,8 +12,9 @@
 - **Folder colors.** Tint any folder and add a letter or emoji.
 - **Day and night.** Two looks that swap at the times you choose.
 - **Island.** Move the pointer into the camera notch and your own control center opens: search, apps, a calculator, music, volume, timers, notes, a shelf for files and more. Show everything, a panel for one job, or a single app. Without a notch, it opens at the top edge.
-- **Apps.** Every app gets its own page. Turn any command from its menus into a button in the island, and choose a glow for when it has something new.
-- **Claude Code.** The notch glows green when Claude Code is done and orange when it needs you. Read the exact command it wants to run, then allow or deny it right there, and the island shows your 5-hour limit, weekly limit and context. You connect it with one button and can disconnect it the same way.
+- **Apps.** Every app gets its own page. Turn any command from its menus into a button in the island, choose a glow for when it has something new, and pick what the island shows while you use it.
+- **Claude Code.** The notch glows green when Claude Code is done and orange when it needs you. Read the exact command it wants to run, then allow or deny it right there, and the island shows your 5-hour limit, weekly limit and context. You connect it with one button and can disconnect it the same way. Ordinary chats in the Claude app can light it up too.
+- **Apple Shortcuts and Mirror.** Run any of your shortcuts from the island, or check how you look before a call.
 - **While the island is closed.** Music plays beside the notch, and the volume and brightness keys show in it.
 - **Side panel.** Press <kbd>⌥ Space</kbd> or rest the pointer on the screen edge. One search finds apps, open windows and files, does sums, converts units (`10 km to mi`) and searches the web or your own links (`youtube lofi`). It also lists your open windows and can remember what you copied.
 - **Focus.** One app at a time: others step back when you switch, and everything behind the front window dims. Run it for 25 or 50 minutes, or until you end it.
@@ -65,6 +66,7 @@ Each one is asked for only when you use the feature.
 
 | macOS asks about | For |
 | --- | --- |
+| Camera | Mirror. Nothing is recorded |
 | Accessibility | Listing and moving other apps' windows, and the numbers on Dock icons |
 | Desktop, Documents and Downloads | Finding files there, and tidying your desktop |
 | Calendar | The Up Next gadget |
@@ -107,7 +109,7 @@ Choose **Restore Mac**, quit Sill from its menu bar icon, then delete the app an
 - macOS sets a background for one Space at a time, so Sill applies it to each Space as you visit it.
 - Apple's moving and time-of-day wallpapers may need choosing again after **Restore Mac**.
 - Dimming takes a rest while an app is in full screen, because macOS lets nothing sit behind it there.
-- The Claude Code glow uses its official hooks and the session files in `~/.claude/projects`, so it works with Claude Code only, not with ordinary Claude chats. Everything stays on your Mac. Connecting adds lines to `~/.claude/settings.json`. The 5-hour and weekly limits come from Claude Code's status line, or from a file another tool writes.
+- The Claude Code glow uses its official hooks and the session files in `~/.claude/projects`, For ordinary chats, Sill reads the names of a few buttons (such as Stop) and the title of the chat that is open in the Claude app, never a message. Everything stays on your Mac. Connecting adds lines to `~/.claude/settings.json`. The 5-hour and weekly limits come from Claude Code's status line, or from a file another tool writes.
 - macOS keeps other apps' notifications private. The island can tell you how many are new, from the numbers on Dock icons, but not what they say.
 - Gadgets stay on the main display.
 - macOS shows Sill only the windows on the current Space.

@@ -144,6 +144,14 @@ enum Commands {
         case "panelTone": app.panel?.setTone(dark: args["dark"] as? Bool ?? true)
         case "hidePanel": app.panel?.hide()
         case "island": app.island?.show(byKey: args["focus"] as? Bool ?? false)
+        case "shortcuts": return Shortcuts.list()
+        case "runShortcut":
+            app.tuck()
+            Shortcuts.run(args["name"] as? String ?? "")
+        case "mirror":
+            app.tuck()
+            Mirror.toggle()
+        case "playSound": if let sound = args["name"] as? String, Claude.sounds.contains(sound) { NSSound(named: sound)?.play() }
         case "islandReady": app.island?.ready()
         case "hideIsland": app.island?.hide()
         case "islandSize": app.island?.resize((args["height"] as? NSNumber)?.doubleValue ?? 0, width: (args["width"] as? NSNumber)?.doubleValue ?? 740)

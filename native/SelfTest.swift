@@ -217,6 +217,24 @@ enum SelfTest {
         let around = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).filter { $0["kCGWindowOwnerPID"] as? Int == Int(center) }
         check("sees Apple’s widgets", true, "\(Desk.widgets().count) of \(around.count): " + around.prefix(8).map { "layer \($0["kCGWindowLayer"] ?? "?") \(($0["kCGWindowBounds"] as? [String: Any]).map { "\($0["X"] ?? 0),\($0["Y"] ?? 0) \($0["Width"] ?? 0)x\($0["Height"] ?? 0)" } ?? "")" }.joined(separator: "; "))
         check("knows a full screen", Island.fullScreen([shape(1, 0, 0, 32, 1512, 950)], NSSize(width: 1512, height: 982), inset: 32) && !Island.fullScreen([shape(1, 0, 0, 38, 1512, 944), shape(1, 24, 0, 0, 1512, 982)], NSSize(width: 1512, height: 982), inset: 32))
+        // Ordinary chats: what the buttons mean, and when a chat is over.
+        var chat = ClaudeApp.Chat(), told: [String] = []
+        for look in [[], ["Stop response"], ["Stop response", "Stop"], [], ["Stop response"], ["Allow once", "Deny", "Stop response"], ["Stop response"], [], [], []] where chat.see(look) { told.append(chat.state) }
+        check("follows an ordinary chat", told == ["working", "asking", "working", "done"], told)
+        check("keeps only telling buttons", ["Stop response", "Allow once", "Deny", "Skip"].allSatisfy(ClaudeApp.telling) && !["Stop sharing the plan", "Stop", "My diary", "New chat"].contains(where: ClaudeApp.telling) && ClaudeApp.meaning(["Allow"]).isEmpty)
+        check("tidies a chat’s title", ClaudeApp.title("Physics lab - Claude") == "Physics lab" && ClaudeApp.title("Claude").isEmpty, ClaudeApp.title("Physics lab - Claude"))
+        check("rests with the pointer", Pointer.pause(sinceMove: 0.5, eager: false) == Pointer.quick && Pointer.pause(sinceMove: 5, eager: false) == Pointer.slow && Pointer.pause(sinceMove: 5, eager: true) == Pointer.quick)
+        let drop = folder.appendingPathComponent("drop", isDirectory: true)
+        try? FileManager.default.createDirectory(at: drop, withIntermediateDirectories: true)
+        var arrived = 0
+        let ear = FolderWatch(drop) { arrived += 1 }
+        try? "a".write(to: drop.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        await wait(0.6)
+        ear?.stop()
+        check("hears a file arrive", ear != nil && arrived > 0, arrived)
+        _ = Shortcuts.list()
+        await wait(2.5)
+        check("lists Apple Shortcuts", true, "\(Shortcuts.names.count) found")
         check("reads another app’s menus", true, Tiler.allowed ? "\((try? Menus.list("/System/Library/CoreServices/Finder.app"))?.count ?? -1) commands in Finder" : "needs Accessibility")
         check("reads Dock badges", true, Tiler.allowed ? "\(Badges.read().count) apps" : "needs Accessibility")
         var found: [[String: String]]?

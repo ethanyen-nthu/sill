@@ -23,6 +23,7 @@ enum Claude {
     private static var usage: [String: Any] = [:]
     private static var usageAt = Date.distantPast
     private static var timer: Timer?
+    private static var inbox: FolderWatch?
 
     static var folder: URL { Store.shared.folder.appendingPathComponent("claude", isDirectory: true) }
     private static var script: URL { folder.appendingPathComponent("listen.sh") }
@@ -170,6 +171,8 @@ enum Claude {
     static func sync() {
         timer?.invalidate()
         timer = nil
+        inbox?.stop()
+        inbox = nil
         guard connected else { tell(); return }
         // Whatever arrived while Sill was closed is old news.
         for file in waiting() { try? FileManager.default.removeItem(at: file) }
@@ -182,11 +185,13 @@ enum Claude {
             if !NSDictionary(dictionary: wanted).isEqual(to: now) { try? write(wanted) }
         }
         ClaudeFiles.reset()
-        let timer = Timer(timeInterval: 0.6, repeats: true) { _ in MainActor.assumeIsolated { read() } }
-        timer.tolerance = 0.2
+        // Hooks are heard the moment they arrive. The slower timer is for the sessions' own files.
+        inbox = FolderWatch(folder) { read() }
+        let timer = Timer(timeInterval: 2, repeats: true) { _ in MainActor.assumeIsolated { check() } }
+        timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
-        read()
+        check()
         tell()
     }
 
@@ -201,6 +206,20 @@ enum Claude {
     }
     private static func date(_ file: URL) -> Date { (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast }
 
+    private static func check() {
+        read()
+        beat += 1
+        if ClaudeFiles.look(all: beat % 5 == 1) { tell() }
+        if beat % 45 == 2 {
+            sweep(olderThan: 900)
+            ClaudeFiles.findLimits(newerThan: usageAt) { at, data in
+                guard connected, at > usageAt else { return }
+                try? data.write(to: usageFile, options: .atomic)
+                try? FileManager.default.setAttributes([.modificationDate: at], ofItemAtPath: usageFile.path)
+            }
+        }
+    }
+
     static func read() {
         var news = false
         for (file, _) in waiting().filter({ $0.pathExtension != "part" }).map({ ($0, date($0)) }).sorted(by: { $0.1 < $1.1 }) {
@@ -210,16 +229,6 @@ enum Claude {
             if file.pathExtension == "permit" { asked(file.deletingPathExtension().lastPathComponent, said) }
             heard(file.pathExtension, said, host: String(decoding: data[..<cut], as: UTF8.self))
             news = true
-        }
-        beat += 1
-        if beat % 3 == 1, ClaudeFiles.look(all: beat % 15 == 1) { news = true }
-        if beat % 100 == 2 {
-            sweep(olderThan: 900)
-            ClaudeFiles.findLimits(newerThan: usageAt) { at, data in
-                guard connected, at > usageAt else { return }
-                try? data.write(to: usageFile, options: .atomic)
-                try? FileManager.default.setAttributes([.modificationDate: at], ofItemAtPath: usageFile.path)
-            }
         }
         var fresh = usageFile
         fresh.removeAllCachedResourceValues()
@@ -280,9 +289,17 @@ enum Claude {
         if state != before || means == "done" { announce(session, limit: said["error"] as? String == "rate_limit") }
     }
 
+    static let sounds = ["Glass", "Ping", "Pop", "Purr", "Submarine", "Tink"]
+    private static var said = (state: "", host: "", at: Date.distantPast)
+
     private static func announce(_ session: Session, limit: Bool = false) {
         let state = session.state
-        guard ["asking", "done", "stopped"].contains(state), Store.shared.dict("claude")["words"] as? Bool ?? true else { return }
+        guard ["asking", "done", "stopped"].contains(state) else { return }
+        // A session in the Claude app can be noticed in two ways. Once is enough.
+        if said.state == state, said.host == session.host, Date().timeIntervalSince(said.at) < 4 { return }
+        said = (state, session.host, Date())
+        if let sound = Store.shared.dict("claude")["sound"] as? String, Claude.sounds.contains(sound) { NSSound(named: sound)?.play() }
+        guard Store.shared.dict("claude")["words"] as? Bool ?? true else { return }
         let name = session.project.isEmpty ? "" : " in \(session.project)"
         App.shared.island?.notice("claude", state == "done" ? "Claude is done\(name)" : state == "asking" ? "Claude needs you\(name)" : limit ? "Claude reached a limit" : "Claude stopped\(name)")
     }
@@ -421,6 +438,22 @@ enum Claude {
         var changed = false
         for (id, session) in sessions where ["done", "stopped"].contains(session.state) { sessions[id]?.state = "idle"; changed = true }
         if changed { light(); tell() }
+    }
+
+    /// News about an ordinary chat in the Claude app.
+    static func chat(_ id: String, _ title: String, _ state: String) {
+        var session = sessions[id] ?? Session()
+        session.project = title
+        session.host = ClaudeApp.bundle
+        session.state = state
+        session.wants = state == "asking" ? "It is waiting for your answer" : ""
+        session.since = Date()
+        session.told = Date()
+        heardAt = Date()
+        sessions[id] = session
+        light()
+        announce(session)
+        tell()
     }
 
     /// A chat that is no longer watched.

@@ -7,7 +7,19 @@ import ApplicationServices
 @MainActor
 enum ClaudeApp {
     struct Page: Equatable { var url = "", title = "", buttons: [String] = [] }
-    private struct Chat { var state = "", quiet = 0 }
+    /// One chat over time. A single look without the Stop button can be the page redrawing itself, two mean that it is over.
+    struct Chat: Equatable {
+        var state = "", quiet = 0
+        /// Takes in one look, and says whether there is something to tell.
+        mutating func see(_ buttons: [String]) -> Bool {
+            let now = ClaudeApp.meaning(buttons), before = state
+            if !now.isEmpty { state = now; quiet = 0 } else {
+                quiet += 1
+                if state.isEmpty { state = "idle" } else if ["working", "asking"].contains(state), quiet > 1 { state = "done" }
+            }
+            return state != before && !(before.isEmpty && state == "idle")
+        }
+    }
     static let bundle = "com.anthropic.claudefordesktop"
     private static let queue = DispatchQueue(label: "sill.claude-app", qos: .utility)
     private static var timer: Timer?
@@ -49,8 +61,8 @@ enum ClaudeApp {
         if woken != pid { wake(pid, true); woken = pid; say("Getting to know the Claude app"); return }
         busy = true
         queue.async {
-            let (pages, note) = read(pid)
-            DispatchQueue.main.async { busy = false; heard(pages, note) }
+            let pages = read(pid)
+            DispatchQueue.main.async { busy = false; heard(pages) }
         }
     }
 
@@ -71,29 +83,61 @@ enum ClaudeApp {
         return (value(element, "AXChildren") as? [AXUIElement] ?? []).flatMap { pages(in: $0, depth: depth + 1) }
     }
 
-    nonisolated private static func read(_ pid: pid_t) -> ([Page], String) {
+    nonisolated private static func read(_ pid: pid_t) -> [Page] {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 1)
-        var out: [Page] = [], count = 0
+        var out: [Page] = []
         for window in value(app, "AXWindows") as? [AXUIElement] ?? [] {
             for page in pages(in: window) {
                 let ask: [String: Any] = ["AXSearchKey": "AXButtonSearchKey", "AXDirection": "AXDirectionNext", "AXResultsLimit": 400]
                 var found: CFTypeRef?
                 AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString, ask as CFTypeRef, &found)
                 let buttons = found as? [AXUIElement] ?? []
-                count += buttons.count
                 let names = buttons.map { b -> String in let name = text(b, "AXDescription"); return name.isEmpty ? text(b, "AXTitle") : name }
                 out.append(Page(url: (value(page, "AXURL") as? URL)?.absoluteString ?? "", title: text(page, "AXTitle"), buttons: names.filter(telling)))
             }
         }
-        return (out, "\(out.count) pages, \(count) buttons: " + out.map { $0.buttons.joined(separator: " | ") }.joined(separator: " || "))
+        return out
     }
 
     /// Only buttons that say what Claude is doing are kept. Everything else, chat names in the sidebar included, is dropped at once.
     nonisolated static func telling(_ name: String) -> Bool {
         let name = name.lowercased()
-        return name.count < 40 && ["stop", "allow", "deny", "approve", "send", "submit", "skip", "decline", "停止", "允許", "拒絕"].contains { name.hasPrefix($0) }
+        return name.count < 40 && (stops.contains(name) || yes.contains { name.hasPrefix($0) } || no.contains { name.hasPrefix($0) } || ["skip", "submit"].contains(name))
+    }
+    nonisolated private static let stops: Set<String> = ["stop response", "stop generating", "停止回應", "停止响应", "停止生成", "応答を停止"]
+    nonisolated private static let yes = ["allow", "approve", "always allow", "允許", "允许", "許可"]
+    nonisolated private static let no = ["deny", "decline", "don't allow", "don’t allow", "reject", "拒絕", "拒绝"]
+
+    /// A question has both a yes and a no. One of them alone could be anything.
+    nonisolated static func meaning(_ buttons: [String]) -> String {
+        let names = buttons.map { $0.lowercased() }
+        if names.contains(where: { n in yes.contains { n.hasPrefix($0) } }), names.contains(where: { n in no.contains { n.hasPrefix($0) } }) { return "asking" }
+        if names.contains("skip"), names.contains("submit") { return "asking" }
+        return names.contains { stops.contains($0) } ? "working" : ""
     }
 
-    private static func heard(_ pages: [Page], _ note: String) { if wanted { say(note) } }
+    private static func heard(_ pages: [Page]) {
+        guard wanted else { return }
+        // The window's own frame is a page too, without a title or an address of a chat.
+        let open = pages.filter { $0.url.hasPrefix("http") }
+        var now: Set<String> = []
+        for page in open {
+            let id = "chat " + (URL(string: page.url)?.path ?? page.url)
+            guard now.insert(id).inserted else { continue }
+            var chat = chats[id] ?? Chat()
+            let news = chat.see(page.buttons)
+            chats[id] = chat
+            if news { Claude.chat(id, title(page.title), chat.state) }
+        }
+        // Someone who opens another chat cannot be told about this one any more. Coming back shows them what happened.
+        for id in chats.keys where !now.contains(id) { chats.removeValue(forKey: id); Claude.leave(id) }
+        let states = chats.values.map { $0.state }
+        say(open.isEmpty ? "No Claude window is open" : states.contains("asking") ? "Claude needs you" : states.contains("working") ? "Claude is working" : "Watching the open chat")
+    }
+
+    static func title(_ text: String) -> String {
+        let name = text.replacingOccurrences(of: #"\s*[-–|\\]\s*Claude$"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        return name == "Claude" ? "" : name
+    }
 }
