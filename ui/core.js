@@ -66,7 +66,7 @@ const DEFAULTS = {
   focus: { hide: true, dim: true, clean: false, level: 0.45, idle: 0, keep: [] },
   habits: [{ name: 'Read', days: [] }, { name: 'Exercise', days: [] }], breaks: { on: false, every: 30, length: 30, wait: true }, standBy: { after: 0 }, shelf: [],
   island: { on: false, wait: 'quick', alerts: { badges: true, power: true, events: true, music: false }, items: null, show: 'all', search: true, panel: 'music', panels: {}, app: null, keys: true, beside: true }, makeRoom: true,
-  apps: {}, claude: { on: false, line: false, doneGlow: true, askGlow: true, doneColor: '#30d158', askColor: '#ff9f0a', stay: 'seen', words: true, answer: true },
+  apps: {}, claude: { on: false, line: false, doneGlow: true, askGlow: true, doneColor: '#30d158', askColor: '#ff9f0a', stay: 'seen', words: true, answer: true, chats: false },
   swatches: [], engine: 'google', links: [{ name: 'YouTube', url: 'https://www.youtube.com/results?search_query=%s' }, { name: 'Wikipedia', url: 'https://en.wikipedia.org/w/index.php?search=%s' }, { name: 'GitHub', url: 'https://github.com/search?q=%s' }],
   notes: '', todos: [], pins: [], folders: [], myLooks: [],
   everySpace: true, gadgetsHidden: false, panelSide: 'right', panelEdge: true, panelKey: true,

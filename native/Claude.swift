@@ -423,6 +423,9 @@ enum Claude {
         if changed { light(); tell() }
     }
 
+    /// A chat that is no longer watched.
+    static func leave(_ id: String) { sessions.removeValue(forKey: id); light(); tell() }
+
     static func appChanged(to app: NSRunningApplication) {
         if sessions.values.contains(where: { $0.host == app.bundleIdentifier }) { seen() }
     }
@@ -440,7 +443,7 @@ enum Claude {
         ["sessions": sessions.map { id, s in ["id": id, "project": s.project, "state": s.state, "since": s.since.timeIntervalSince1970 * 1000, "tokens": s.tokens, "size": s.size, "wants": s.wants] as [String: Any] }
             .sorted { ($0["since"] as? Double ?? 0) > ($1["since"] as? Double ?? 0) },
          "asks": permits.sorted { $0.value.since < $1.value.since }.map { id, p in ["id": id, "session": p.session, "project": p.project, "tool": p.tool, "detail": p.detail, "whole": p.whole] as [String: Any] },
-         "heard": heardAt == .distantPast ? 0 : heardAt.timeIntervalSince1970 * 1000, "byHook": byHook,
+         "appStatus": ClaudeApp.status, "heard": heardAt == .distantPast ? 0 : heardAt.timeIntervalSince1970 * 1000, "byHook": byHook,
          "usage": usage, "usageAt": usageAt == .distantPast ? 0 : usageAt.timeIntervalSince1970 * 1000, "path": place?.path ?? "", "usageFile": (usageFile.path as NSString).abbreviatingWithTildeInPath]
     }
 
