@@ -160,7 +160,7 @@
   function claudeHeard() {
     const at = Sill.claude.heard, m = Math.round((Date.now() - at) / 6e4), live = (Sill.claude.sessions || []).length;
     if (!at) return '<div class="row"><span>Nothing Heard Yet<small>Send Claude Code a message, and this changes</small></span><i class="heard"></i></div>';
-    return `<div class="row"><span>Connected<small>Last heard ${m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : 'over a day ago'}, ${live === 1 ? '1 session' : `${live} sessions`} today</small></span><i class="heard on"></i></div>`;
+    return `<div class="row"><span>Connected<small>Last heard ${m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : 'over a day ago'}, ${live === 1 ? '1 session' : `${live} sessions`} found</small></span><i class="heard on"></i></div>`;
   }
   const usageRequest = () => `My Mac app Sill can show my Claude usage in the notch. Please change my usage-bar mod so that, each time it learns new limits, it also writes them to "${Sill.claude.usageFile}" as JSON in exactly this shape:
 {"five_hour": {"used_percentage": 57, "resets_at": 1798380000}, "seven_day": {"used_percentage": 25, "resets_at": 1798800000}}
