@@ -187,6 +187,36 @@ enum SelfTest {
         let log = #"{"type":"assistant","message":{"usage":{"input_tokens":5,"cache_creation_input_tokens":100,"cache_read_input_tokens":2000}}}"# + "\n" + #"{"type":"assistant","isSidechain":true,"message":{"usage":{"input_tokens":9}}}"# + "\n" + #"{"type":"user"}"#
         check("counts the context", Claude.tokens(lines: log) == 2105, Claude.tokens(lines: log) ?? -1)
         await listens(folder)
+        // What a session's own file says, without any hook.
+        func lines(_ ago: Double, _ kind: String, _ more: String) -> String {
+            let clock = ISO8601DateFormatter()
+            clock.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return #"{"type":"\#(kind)","isSidechain":false,"cwd":"/x/lab","entrypoint":"claude-desktop","timestamp":"\#(clock.string(from: Date().addingTimeInterval(-ago)))",\#(more)}"#
+        }
+        let asks = lines(20, "assistant", #""message":{"stop_reason":"tool_use","usage":{"input_tokens":5,"cache_read_input_tokens":95},"content":[{"type":"tool_use","name":"Bash"}]}"#)
+        let ends = lines(1, "assistant", #""message":{"stop_reason":"end_turn","content":[{"type":"text","text":"ok"}]}"#), starts = #"{"type":"call-started","toolUseId":"a"}"#
+        let read = [ClaudeFiles.glean(asks), ClaudeFiles.glean(asks + "\n" + starts), ClaudeFiles.glean(asks, marksStarts: false), ClaudeFiles.glean(asks + "\n" + ends + "\n{\"type\":\"last-prompt\"}"), ClaudeFiles.glean(lines(3, "user", #""message":{"content":"hi"}"#)), ClaudeFiles.glean(lines(3, "user", #""message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}"#))]
+        check("reads a session’s file", read.map { $0?.state ?? "-" } == ["asking", "working", "working", "done", "working", "idle"] && read[3]?.tokens == 100 && read[0]?.host == "com.anthropic.claudefordesktop" && read[0]?.project == "lab", read.map { $0?.state ?? "-" })
+        let saved: [String: Any] = ["version": 1, "last": ["limits": ["fiveHour": ["utilization": 0.57, "resetsAt": 1_798_485_569_000.0], "sevenDay": ["utilization": 0.25, "resetsAt": "2027-01-03T10:00:00Z"]]]]
+        let limits = ClaudeFiles.limits(in: saved)
+        check("finds saved limits in any shape", limits?["five_hour"]?["used_percentage"] == 57 && limits?["five_hour"]?["resets_at"] == 1_798_485_569 && limits?["seven_day"]?["used_percentage"] == 25 && limits?["seven_day"]?["resets_at"] != nil && ClaudeFiles.limits(in: ["week": ["percent": 4]]) == nil, limits ?? [:])
+        let long = Claude.describe("Write", ["file_path": "/x/a.txt", "content": String(repeating: "a", count: 9000)])
+        check("shows all of a command or says that it cannot", Claude.describe("Bash", ["command": "ls -la", "description": "List"]) == ("ls -la", true) && Claude.describe("Bash", ["command": "ls", "dangerous": true]).0.contains("dangerous") && !long.1 && long.0.hasPrefix("file_path: /x/a.txt"))
+        check("answers in Claude’s words", Claude.reply(true) == #"{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}"#, Claude.reply(true))
+        // The notch keys.
+        check("knows the media keys", MediaKeys.unpack(0x0002_0A00).map { $0.0 == .brighter && $0.1 } == true && MediaKeys.unpack(0x0007_0B00).map { $0.0 == .mute && !$0.1 } == true && MediaKeys.unpack(0x0010_0A00) == nil)
+        check("steps like the real keys", MediaKeys.step(0.5, up: true, fine: false) == 0.5625 && MediaKeys.step(0.52, up: false, fine: false) == 0.5 && MediaKeys.step(1, up: true, fine: false) == 1 && MediaKeys.step(0, up: false, fine: true) == 0 && MediaKeys.step(0.5, up: true, fine: true) == 0.515625)
+        check("reads the display’s brightness", true, Brightness.read().map { "\($0)" } ?? "left to macOS")
+        // Apple's widgets.
+        let room = NSRect(x: 0, y: 0, width: 1400, height: 850), apple = [NSRect(x: 40, y: 640, width: 164, height: 164), NSRect(x: 220, y: 640, width: 164, height: 164), NSRect(x: 40, y: 460, width: 344, height: 164)]
+        let under = NSRect(x: 60, y: 560, width: 250, height: 180), aside = Desk.free(under, from: apple, in: room)
+        check("moves a gadget from under a widget", aside != under && !apple.contains { $0.intersects(aside) } && room.contains(aside) && aside.size == under.size && Desk.free(NSRect(x: 900, y: 100, width: 200, height: 100), from: apple, in: room).origin == NSPoint(x: 900, y: 100), aside)
+        func shape(_ pid: Int, _ layer: Int, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> [String: Any] { ["kCGWindowOwnerPID": pid, "kCGWindowLayer": layer, "kCGWindowBounds": ["X": x, "Y": y, "Width": w, "Height": h] as [String: Any]] }
+        check("tells widgets from notifications", Desk.widgets([shape(7, -2147483601, 40, 50, 164, 164), shape(7, 24, 900, 50, 340, 80), shape(8, -2147483601, 0, 0, 200, 200)], owner: 7, top: 900) == [NSRect(x: 40, y: 686, width: 164, height: 164)])
+        let center = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first?.processIdentifier ?? 0
+        let around = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).filter { $0["kCGWindowOwnerPID"] as? Int == Int(center) }
+        check("sees Apple’s widgets", true, "\(Desk.widgets().count) of \(around.count): " + around.prefix(8).map { "layer \($0["kCGWindowLayer"] ?? "?") \(($0["kCGWindowBounds"] as? [String: Any]).map { "\($0["X"] ?? 0),\($0["Y"] ?? 0) \($0["Width"] ?? 0)x\($0["Height"] ?? 0)" } ?? "")" }.joined(separator: "; "))
+        check("knows a full screen", Island.fullScreen([shape(1, 0, 0, 32, 1512, 950)], NSSize(width: 1512, height: 982), inset: 32) && !Island.fullScreen([shape(1, 0, 0, 38, 1512, 944), shape(1, 24, 0, 0, 1512, 982)], NSSize(width: 1512, height: 982), inset: 32))
         check("reads another app’s menus", true, Tiler.allowed ? "\((try? Menus.list("/System/Library/CoreServices/Finder.app"))?.count ?? -1) commands in Finder" : "needs Accessibility")
         check("reads Dock badges", true, Tiler.allowed ? "\(Badges.read().count) apps" : "needs Accessibility")
         var found: [[String: String]]?
@@ -319,25 +349,40 @@ enum SelfTest {
         let files = FileManager.default, box = folder.appendingPathComponent("Claude’s box", isDirectory: true), script = box.appendingPathComponent("listen.sh")
         try? files.createDirectory(at: box, withIntermediateDirectories: true)
         try? Claude.listener(inbox: box.path).write(to: script, atomically: true, encoding: .utf8)
-        func run(_ means: String, _ text: String) async -> Int32 {
+        var spoken = ""
+        @Sendable @MainActor func run(_ means: String, _ text: String) async -> Int32 {
             let job = Process(), pipe = Pipe()
             job.executableURL = URL(fileURLWithPath: "/bin/sh")
             job.arguments = ["-c", Claude.quoted(script.path) + " " + means]
-            job.environment = ["SILL_TEST": "1", "__CFBundleIdentifier": "com.apple.Terminal", "PATH": "/usr/bin:/bin"]
+            job.environment = ["__CFBundleIdentifier": "com.apple.Terminal", "PATH": "/usr/bin:/bin"]
             job.standardInput = pipe
+            let out = Pipe()
+            job.standardOutput = out
             do { try job.run() } catch { return -1 }
             pipe.fileHandleForWriting.write(Data(text.utf8))
             try? pipe.fileHandleForWriting.close()
             for _ in 0..<50 where job.isRunning { await wait(0.1) }
-            return job.isRunning ? -2 : job.terminationStatus
+            if job.isRunning { return -2 }
+            spoken = String(decoding: (try? out.fileHandleForReading.readToEnd()) ?? Data(), as: UTF8.self)
+            return job.terminationStatus
         }
         try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         func heard(_ kind: String) -> [URL] { ((try? files.contentsOfDirectory(at: box, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == kind } }
+        _ = await run("done", "{}")
+        check("stays silent while Sill is closed", heard("done").isEmpty)
+        try? "\(ProcessInfo.processInfo.processIdentifier)\n".write(to: box.appendingPathComponent("open"), atomically: true, encoding: .utf8)
         let quiet = await run("tool", "{}")
         check("a tool alone is no news", quiet == 0 && heard("tool").isEmpty, quiet)
         let said = await run("ask", #"{"session_id":"a","cwd":"/x/It's here"}"#), text = heard("ask").first.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
         check("hears that Claude needs an answer", said == 0 && text == "com.apple.Terminal\n" + #"{"session_id":"a","cwd":"/x/It's here"}"#, text)
         let after = await run("tool", "{}")
+        // The permission question waits for its answer and hands it over word for word.
+        async let asked = run("permit", #"{"session_id":"a","tool_name":"Bash"}"#)
+        for _ in 0..<30 where heard("permit").isEmpty { await wait(0.1) }
+        let id = heard("permit").first?.deletingPathExtension().lastPathComponent ?? "none", waits = heard("hold").count == 1
+        try? Claude.reply(true).write(to: box.appendingPathComponent("\(id).answer"), atomically: true, encoding: .utf8)
+        let answered = await asked
+        check("waits for an answer and gives it back", waits && answered == 0 && spoken == Claude.reply(true), spoken)
         check("and that it got one", after == 0 && heard("tool").count == 1 && heard("part").isEmpty, after)
     }
 }

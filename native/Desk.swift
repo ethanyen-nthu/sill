@@ -26,6 +26,64 @@ final class Desk {
     private var hosts: [String: WebHost] = [:]
     private var grab: (mouse: NSPoint, origin: NSPoint)?
     private var caught = false
+    private var others: [NSRect] = []
+    private var watcher: Timer?
+    private var missing = 0
+
+    /// Apple's own desktop widgets, which macOS draws above everything else on the desktop.
+    static func widgets() -> [NSRect] {
+        guard let owner = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first?.processIdentifier, let top = NSScreen.screens.first?.frame.maxY,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        return widgets(list, owner: owner, top: top)
+    }
+
+    static func widgets(_ list: [[String: Any]], owner: Int32, top: CGFloat) -> [NSRect] {
+        list.compactMap { window in
+            // Widgets lie under ordinary windows, on a negative layer. Notifications and the open Notification Center are above them.
+            guard (window["kCGWindowOwnerPID"] as? Int).map(Int32.init) == owner, let layer = window["kCGWindowLayer"] as? Int, layer < 0, (window["kCGWindowAlpha"] as? Double ?? 1) > 0.05,
+                  let box = window["kCGWindowBounds"] as? [String: Any], let x = box["X"] as? Double, let y = box["Y"] as? Double,
+                  let width = box["Width"] as? Double, let height = box["Height"] as? Double, width >= 80, height >= 80, width <= 900, height <= 900 else { return nil }
+            return NSRect(x: x, y: Double(top) - y - height, width: width, height: height)
+        }.sorted { ($0.minX, $0.minY) < ($1.minX, $1.minY) }
+    }
+
+    /// The nearest free place for a card: beside, above or below whatever is in its way.
+    static func free(_ card: NSRect, from taken: [NSRect], in area: NSRect, gap: CGFloat = 12) -> NSRect {
+        func fits(_ rect: NSRect) -> Bool { area.insetBy(dx: -1, dy: -1).contains(rect) && !taken.contains { $0.insetBy(dx: 1, dy: 1).intersects(rect) } }
+        if !taken.contains(where: { $0.insetBy(dx: 1, dy: 1).intersects(card) }) { return card }
+        var xs = [card.minX, area.minX, area.maxX - card.width], ys = [card.minY, area.minY, area.maxY - card.height]
+        for rect in taken {
+            xs += [rect.minX - gap - card.width, rect.maxX + gap, rect.minX, rect.maxX - card.width]
+            ys += [rect.minY - gap - card.height, rect.maxY + gap, rect.minY, rect.maxY - card.height]
+        }
+        var best = card, far = CGFloat.infinity
+        for x in xs {
+            for y in ys {
+                let spot = NSRect(x: x, y: y, width: card.width, height: card.height), way = hypot(x - card.minX, y - card.minY)
+                if way < far, fits(spot) { best = spot; far = way }
+            }
+        }
+        return best
+    }
+
+    /// Widgets come and go without telling anyone.
+    private func watch() {
+        guard !hosts.isEmpty else { watcher?.invalidate(); watcher = nil; return }
+        guard watcher == nil else { return }
+        others = Desk.widgets()
+        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.grab == nil else { return }
+                let now = Desk.widgets()
+                // They also vanish behind the lock screen and full-screen apps. Only when they stay away do the gadgets go back.
+                self.missing = now.isEmpty && !self.others.isEmpty ? self.missing + 1 : 0
+                if now != self.others, self.missing == 0 || self.missing > 200 { self.others = now; self.layout() }
+            }
+        }
+        timer.tolerance = 1
+        RunLoop.main.add(timer, forMode: .common)
+        watcher = timer
+    }
 
     func sync() {
         let gadgets = Store.shared.dict("gadgets")
@@ -35,10 +93,24 @@ final class Desk {
             if on, hosts[id] == nil { open(id) }
             if !on, let host = hosts.removeValue(forKey: id) { host.close() }
         }
+        watch()
         layout()
     }
 
-    func layout() { for (id, host) in hosts { position(id, host) } }
+    /// Where people put them, except that a gadget under an Apple widget moves to the nearest free place. Its own place is kept for later.
+    func layout() {
+        for (id, host) in hosts { position(id, host) }
+        guard !others.isEmpty, Store.shared.state["makeRoom"] as? Bool ?? true, let area = NSScreen.screens.first?.visibleFrame else { return }
+        let all = Desk.ids.compactMap { hosts[$0]?.window }.filter { $0.alphaValue > 0 }
+        func card(_ window: NSWindow) -> NSRect { window.frame.insetBy(dx: Desk.pad, dy: Desk.pad) }
+        func blocked(_ window: NSWindow) -> Bool { others.contains { $0.insetBy(dx: 1, dy: 1).intersects(card(window)) } }
+        var taken = others + all.filter { !blocked($0) }.map(card)
+        for window in all where blocked(window) {
+            let spot = Desk.free(card(window), from: taken, in: area)
+            window.setFrameOrigin(NSPoint(x: spot.minX - Desk.pad, y: spot.minY - Desk.pad))
+            taken.append(spot)
+        }
+    }
 
     func broadcast(_ event: String, _ payload: Any, except sender: WebHost?) { for host in hosts.values where host !== sender { host.send(event, payload) } }
 
@@ -58,8 +130,8 @@ final class Desk {
     func resize(_ host: WebHost, width: Double, height: Double) {
         guard let window = host.window, hosts[host.id] === host else { return }
         window.setContentSize(NSSize(width: min(max(width, 40), 1200), height: min(max(height, 30), 1200)))
-        position(host.id, host)
         window.alphaValue = 1
+        layout()
     }
 
     /// Positions are 0 to 1 across the free space, so they survive a change of display.

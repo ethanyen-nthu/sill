@@ -25,6 +25,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./build.sh universal
+      - name: A key of its own keeps the same signature
+        run: |
+          export SILL_SIGNING="$PWD/keys"; mkdir work
+          cp -R build/Sill.app one.app && cp -R build/Sill.app two.app && echo changed > two.app/Contents/Resources/new.txt
+          security list-keychains -d user > before.txt
+          ./sign.sh one.app work
+          ./sign.sh two.app work
+          security list-keychains -d user | cmp - before.txt
+          codesign -d -r- one.app 2>/dev/null | tee one.txt
+          codesign -d -r- two.app 2>/dev/null > two.txt
+          grep -q 'certificate' one.txt
+          cmp one.txt two.txt
+          codesign --verify --test-requirement="=$(sed 's/designated => //' one.txt)" two.app
+          [ "$(codesign -dvvv one.app 2>&1 | grep ^CDHash)" != "$(codesign -dvvv two.app 2>&1 | grep ^CDHash)" ]
       - name: Self-test
         # Draws every screen and tries every part that needs no permission, on a real Mac.
         run: |
