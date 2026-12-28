@@ -125,7 +125,7 @@ enum ClaudeFiles {
             for (key, value) in map {
                 let key = plain(key)
                 if ["usedpercentage", "usedpercent", "percent", "percentage", "pct", "usedpct"].contains(key) { used = number(value) }
-                if key == "utilization", let part = number(value) { used = part <= 1 ? part * 100 : part }
+                if key == "utilization", let part = number(value) { used = part <= 1 ? (part * 1000).rounded() / 10 : part }
                 if key.hasPrefix("reset") {
                     if let at = number(value) { ends = at > 1e11 ? at / 1000 : at }
                     else if let text = value as? String { ends = (clock.date(from: text) ?? ISO8601DateFormatter().date(from: text))?.timeIntervalSince1970 }

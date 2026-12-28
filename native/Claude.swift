@@ -135,7 +135,9 @@ enum Claude {
         #!/bin/sh
         # Made by Sill. Tells it when Claude Code starts, finishes or needs an answer.
         inbox=\(quoted(inbox))
-        [ -n "$SILL_TEST" ] || /usr/bin/pgrep -qx Sill || exit 0
+        # Sill leaves its process number here while it is open.
+        sill=0; read -r sill 2>/dev/null < "$inbox/open"
+        [ "${sill:-0}" -gt 1 ] 2>/dev/null && kill -0 "$sill" 2>/dev/null || exit 0
         umask 077
         case "$1" in
           tool) [ -e "$inbox/asking" ] || exit 0 ;;
@@ -149,7 +151,7 @@ enum Claude {
         while [ -e "$inbox/$$.hold" ] && [ $count -lt 1900 ]; do
           if [ -e "$inbox/$$.answer" ]; then /bin/cat "$inbox/$$.answer"; exit 0; fi
           count=$((count + 1))
-          if [ $((count % 20)) -eq 0 ] && [ -z "$SILL_TEST" ]; then /usr/bin/pgrep -qx Sill || exit 0; fi
+          kill -0 "$sill" 2>/dev/null || exit 0
           kill -0 $PPID 2>/dev/null || exit 0
           /bin/sleep 0.3
         done
@@ -162,6 +164,7 @@ enum Claude {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try listener(inbox: folder.path).write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        try "\(ProcessInfo.processInfo.processIdentifier)\n".write(to: folder.appendingPathComponent("open"), atomically: true, encoding: .utf8)
     }
 
     static func sync() {

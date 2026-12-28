@@ -354,7 +354,7 @@ enum SelfTest {
             let job = Process(), pipe = Pipe()
             job.executableURL = URL(fileURLWithPath: "/bin/sh")
             job.arguments = ["-c", Claude.quoted(script.path) + " " + means]
-            job.environment = ["SILL_TEST": "1", "__CFBundleIdentifier": "com.apple.Terminal", "PATH": "/usr/bin:/bin"]
+            job.environment = ["__CFBundleIdentifier": "com.apple.Terminal", "PATH": "/usr/bin:/bin"]
             job.standardInput = pipe
             let out = Pipe()
             job.standardOutput = out
@@ -366,16 +366,11 @@ enum SelfTest {
             spoken = String(decoding: (try? out.fileHandleForReading.readToEnd()) ?? Data(), as: UTF8.self)
             return job.terminationStatus
         }
-        func ran(_ tool: String, _ words: [String]) async -> Int32 {
-            let job = Process()
-            job.executableURL = URL(fileURLWithPath: tool)
-            job.arguments = words
-            do { try job.run() } catch { return -1 }
-            for _ in 0..<50 where job.isRunning { await wait(0.1) }
-            return job.isRunning ? -2 : job.terminationStatus
-        }
         try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         func heard(_ kind: String) -> [URL] { ((try? files.contentsOfDirectory(at: box, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == kind } }
+        _ = await run("done", "{}")
+        check("stays silent while Sill is closed", heard("done").isEmpty)
+        try? "\(ProcessInfo.processInfo.processIdentifier)\n".write(to: box.appendingPathComponent("open"), atomically: true, encoding: .utf8)
         let quiet = await run("tool", "{}")
         check("a tool alone is no news", quiet == 0 && heard("tool").isEmpty, quiet)
         let said = await run("ask", #"{"session_id":"a","cwd":"/x/It's here"}"#), text = heard("ask").first.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
@@ -388,8 +383,6 @@ enum SelfTest {
         try? Claude.reply(true).write(to: box.appendingPathComponent("\(id).answer"), atomically: true, encoding: .utf8)
         let answered = await asked
         check("waits for an answer and gives it back", waits && answered == 0 && spoken == Claude.reply(true), spoken)
-        let sill = await ran("/usr/bin/pgrep", ["-qx", "Sill"])
-        check("the listener can tell that Sill is open", sill == 0, sill)
         check("and that it got one", after == 0 && heard("tool").count == 1 && heard("part").isEmpty, after)
     }
 }
