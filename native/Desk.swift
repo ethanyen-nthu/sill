@@ -28,6 +28,7 @@ final class Desk {
     private var caught = false
     private var others: [NSRect] = []
     private var watcher: Timer?
+    private var missing = 0
 
     /// Apple's own desktop widgets, which macOS draws above everything else on the desktop.
     static func widgets() -> [NSRect] {
@@ -74,7 +75,9 @@ final class Desk {
             MainActor.assumeIsolated {
                 guard let self, self.grab == nil else { return }
                 let now = Desk.widgets()
-                if now != self.others { self.others = now; self.layout() }
+                // They also vanish behind the lock screen and full-screen apps. Only when they stay away do the gadgets go back.
+                self.missing = now.isEmpty && !self.others.isEmpty ? self.missing + 1 : 0
+                if now != self.others, self.missing == 0 || self.missing > 200 { self.others = now; self.layout() }
             }
         }
         timer.tolerance = 1
