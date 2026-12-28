@@ -7,7 +7,7 @@ const Island = (() => {
   // ---- What can go on it ----
   // Width and height count columns and rows. The board is eight columns wide.
   const TOOLS = {
-    sessions: { name: 'Claude Sessions', w: 4, h: 2 },
+    sessions: { name: 'Sessions', icon: 'claude', w: 4, h: 2 },
     claude: { name: 'Claude', w: 8, h: 1, tall: 3 },
     music: { name: 'Music', w: 4, h: 1 }, volume: { name: 'Volume', w: 2, h: 1 }, timer: { name: 'Timer', w: 2, h: 1 }, calc: { name: 'Calculator', w: 3, h: 2 },
     lyrics: { name: 'LyricBar', w: 3, h: 1 }, shelf: { name: 'File Shelf', w: 4, h: 1 }, todo: { name: 'To-do', w: 3, h: 2 }, notes: { name: 'Notes', w: 3, h: 2 }, clips: { name: 'Clipboard', w: 3, h: 2, icon: 'clipboard' },
@@ -78,7 +78,7 @@ const Island = (() => {
   const draw = {
     sessions(s) {
       const all = (Sill.claude.sessions || []).slice(0, 12);
-      return `<div class="i-list"><h3>Claude Sessions</h3>${all.length ? `<ul>${all.map(x => `<li><button data-claude title="Go to Claude"><i class="i-dot ${x.state}"${dotColor(s, x.state)}></i><span>${esc(x.project || 'Session')}</span><small>${x.wants && x.state === 'asking' ? esc(x.wants) : STATES[x.state] || ''}${x.since ? `, ${span(Date.now() - x.since)}` : ''}</small></button></li>`).join('')}</ul>` : `<p class="i-empty">${s.claude.on ? 'Sessions from the last 12 hours show here' : 'Connect Claude Code under Apps in Sill'}</p>`}</div>`;
+      return `<div class="i-list i-sessions">${all.length ? `<ul>${all.map(x => `<li><button data-claude title="Go to Claude"><i class="i-dot ${x.state}"${dotColor(s, x.state)}></i><span>${esc(x.project || 'Session')}</span><small>${x.wants && x.state === 'asking' ? esc(x.wants) : STATES[x.state] || ''}${x.since ? `, ${span(Date.now() - x.since)}` : ''}</small></button></li>`).join('')}</ul>` : `<p class="i-empty">${s.claude.on ? 'Sessions from the last 12 hours show here' : 'Connect Claude Code under Apps in Sill'}</p>`}</div>`;
     },
     claude(s) {
       if (!s.claude.on) return `<div class="i-line">${icon('claude', 22)}${words('Claude', 'Connect it under Apps in Sill')}<button class="i-word" data-settings>Set Up</button></div>`;
@@ -176,7 +176,7 @@ const Island = (() => {
   async function live(root) {
     await Sill.start();
     const s = Sill.state; if (!Sill.saved.island) Sill.patch({ island: s.island });
-    root.innerHTML = '<section id="i-board" aria-label="Island"></section><div id="i-ears"><i></i><span class="i-art"></span><span class="i-bars"><i></i><i></i><i></i><i></i></span></div><div id="i-glow"></div><aside class="isle i-notice" id="i-notice" role="status"><div class="i-shape"></div><p></p></aside>';
+    root.innerHTML = '<section id="i-board" aria-label="Island"></section><div id="i-ears"><i></i><span class="i-cover"></span><span class="i-bars"><i></i><i></i><i></i><i></i></span></div><div id="i-glow"></div><aside class="isle i-notice" id="i-notice" role="status"><div class="i-shape"></div><p></p></aside>';
     const board = $('#i-board'), note = $('#i-notice'); let shape = { top: 32, notch: 186, room: 900 }, open = false, told = '', beat = 0, saving, before = .5;
     const has = k => showing(s).some(t => t.k === k); let asking;
     const draw = () => { render(board, s, Gadgets.facts(), shape); const h = Math.ceil(board.offsetHeight) + 26, w = board.offsetWidth + 56; if (`${w} ${h}` !== told) { told = `${w} ${h}`; Sill.call('islandSize', { height: h, width: w }); } fold(board); };
@@ -203,7 +203,7 @@ const Island = (() => {
     const shut = node => { if (!node.classList.contains('open')) return; node.classList.remove('open'); node.classList.add('closing'); setTimeout(() => node.classList.remove('closing'), 260); };
     Sill.on('island', e => {
       if (e.top) shape = { ...shape, ...e }; held = null; if (e.mode !== 'rest') root.classList.remove('rest', 'playing');
-      if (e.mode === 'open') { open = true; board.classList.toggle('covered', !!e.covered); error = ''; clear(); note.classList.remove('open', 'closing'); draw(); void board.offsetHeight; board.classList.add('open'); if (e.focus) $(s.island.search ? '#i-query' : '.i-tiles button', board)?.focus({ preventScroll: true }); facts(); }
+      if (e.mode === 'open') { open = true; board.classList.toggle('covered', !!e.covered); error = ''; clear(); note.classList.remove('open', 'closing'); draw(); for (const n of $$('[data-ask]', board)) n._at = performance.now(); void board.offsetHeight; board.classList.add('open'); if (e.focus) $(s.island.search ? '#i-query' : '.i-tiles button', board)?.focus({ preventScroll: true }); facts(); }
       else if (e.mode === 'rest') { root.style.setProperty('--notch', `${shape.notch || 180}px`); root.style.setProperty('--nib', `${shape.notch ? shape.top : 4}px`); root.classList.toggle('rest', !open); root.classList.toggle('under', !!e.covered); root.style.setProperty('--ear', `${e.ear || 0}px`); root.classList.toggle('playing', !!e.ear && !open); }
       else if (e.mode === 'cover') { board.classList.toggle('covered', e.covered); }
       else if (e.mode === 'meter') {
@@ -221,7 +221,7 @@ const Island = (() => {
     Sill.on('glow', g => { root.classList.toggle('glowing', !!g.color); if (g.color) root.style.setProperty('--glow', g.color); });
     Sill.on('claude', () => { if (open) draw(); });
     Sill.on('meter', m => { if (m.kind === 'volume') { level = m.value; if (open) draw(); } });
-    const wear = t => { const art = $('#i-ears .i-art'), src = /^(https:\/\/|data:image\/)/.test(t?.art || '') ? t.art : ''; const html = src ? `<img src="${esc(src)}" alt="">` : icon('music', 16); if (art._html !== html) { art._html = html; art.innerHTML = html; } };
+    const wear = t => { const art = $('.i-cover'), src = /^(https:\/\/|data:image\/)/.test(t?.art || '') ? t.art : ''; const html = src ? `<img src="${esc(src)}" alt="">` : icon('music', 16); if (art._html !== html) { art._html = html; art.innerHTML = html; } };
     Sill.on('song', wear); wear();
     Sill.on('badges', b => { badges = b; for (const t of $$('[data-tile]', board)) if (t.querySelector('[data-icon]')) t._html = ''; if (open) draw(); });
     // A tile is left alone while it is pressed. A drag to another app ends without telling the page.

@@ -209,8 +209,8 @@ enum SelfTest {
         check("reads the display’s brightness", true, Brightness.read().map { "\($0)" } ?? "left to macOS")
         // Apple's widgets.
         let room = NSRect(x: 0, y: 0, width: 1400, height: 850), apple = [NSRect(x: 40, y: 640, width: 164, height: 164), NSRect(x: 220, y: 640, width: 164, height: 164), NSRect(x: 40, y: 460, width: 344, height: 164)]
-        let under = NSRect(x: 60, y: 560, width: 250, height: 180), moved = Desk.free(under, from: apple, in: room)
-        check("moves a gadget from under a widget", moved != under && !apple.contains { $0.intersects(moved) } && room.contains(moved) && moved.size == under.size && Desk.free(NSRect(x: 900, y: 100, width: 200, height: 100), from: apple, in: room).origin == NSPoint(x: 900, y: 100), moved)
+        let under = NSRect(x: 60, y: 560, width: 250, height: 180), aside = Desk.free(under, from: apple, in: room)
+        check("moves a gadget from under a widget", aside != under && !apple.contains { $0.intersects(aside) } && room.contains(aside) && aside.size == under.size && Desk.free(NSRect(x: 900, y: 100, width: 200, height: 100), from: apple, in: room).origin == NSPoint(x: 900, y: 100), aside)
         func shape(_ pid: Int, _ layer: Int, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> [String: Any] { ["kCGWindowOwnerPID": pid, "kCGWindowLayer": layer, "kCGWindowBounds": ["X": x, "Y": y, "Width": w, "Height": h] as [String: Any]] }
         check("tells widgets from notifications", Desk.widgets([shape(7, -2147483601, 40, 50, 164, 164), shape(7, 24, 900, 50, 340, 80), shape(8, -2147483601, 0, 0, 200, 200)], owner: 7, top: 900) == [NSRect(x: 40, y: 686, width: 164, height: 164)])
         let center = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first?.processIdentifier ?? 0
