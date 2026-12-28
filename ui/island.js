@@ -223,6 +223,8 @@ const Island = (() => {
     Sill.on('meter', m => { if (m.kind === 'volume') { level = m.value; if (open) draw(); } });
     const wear = t => { const art = $('.i-cover'), src = /^(https:\/\/|data:image\/)/.test(t?.art || '') ? t.art : ''; const html = src ? `<img src="${esc(src)}" alt="">` : icon('music', 16); if (art._html !== html) { art._html = html; art.innerHTML = html; } };
     Sill.on('song', wear); wear();
+    // Whatever was said before now was missed, so the app is told that this page listens.
+    root.dataset.ready = 1; Sill.call('islandReady').catch(() => {});
     Sill.on('badges', b => { badges = b; for (const t of $$('[data-tile]', board)) if (t.querySelector('[data-icon]')) t._html = ''; if (open) draw(); });
     // A tile is left alone while it is pressed. A drag to another app ends without telling the page.
     board.addEventListener('pointerdown', e => { held = e.target.closest('[data-tile]'); });
