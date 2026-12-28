@@ -199,7 +199,6 @@ final class Desk {
 final class SidePanel: NSObject, NSWindowDelegate {
     let host = WebHost(page: "panel.html", id: "panel", clear: true)
     private let window = QuietPanel(size: NSSize(width: 356, height: 700))
-    private var timer: Timer?
     private var visible = false
     private var byEdge = false
     private var atEdge = 0
@@ -213,12 +212,7 @@ final class SidePanel: NSObject, NSWindowDelegate {
         window.delegate = self
         host.setGlass(true, dark: true, radius: 24)
         host.window = window
-        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.watchEdge() }
-        }
-        timer.tolerance = 0.05
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        Pointer.follow("panel") { [weak self] in self?.watchEdge() }
     }
 
     private var onLeft: Bool { Store.shared.state["panelSide"] as? String == "left" }
@@ -232,6 +226,7 @@ final class SidePanel: NSObject, NSWindowDelegate {
         let width: CGFloat = 356
         window.setFrame(NSRect(x: onLeft ? area.minX : area.maxX - width, y: area.minY, width: width, height: area.height), display: true)
         visible = true
+        Pointer.hurry("panel", true)
         byEdge = edge
         away = 0
         // It slides the last few points into place while it fades in.
@@ -258,6 +253,7 @@ final class SidePanel: NSObject, NSWindowDelegate {
     func hide() {
         guard visible else { return }
         visible = false
+        Pointer.hurry("panel", false)
         host.send("panel", ["open": false])
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         animate(alpha: 0, to: window.frame.offsetBy(dx: still ? 0 : slide, dy: 0), seconds: 0.16)

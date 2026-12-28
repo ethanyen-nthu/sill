@@ -12,7 +12,6 @@ final class Island: NSObject, NSWindowDelegate {
     private var round = 0
     private var height: CGFloat = 420
     private var width: CGFloat = 740
-    private var watcher: Timer?
     private var news: Timer?
     private var near = 0
     private var far = 0
@@ -56,16 +55,12 @@ final class Island: NSObject, NSWindowDelegate {
     private static func wants(_ alert: String) -> Bool { (settings["alerts"] as? [String: Any])?[alert] as? Bool ?? (alert != "music") }
 
     func sync() {
-        watcher?.invalidate()
+        Pointer.leave("island")
         news?.invalidate()
-        watcher = nil
         news = nil
         MediaKeys.sync()
         guard Island.on else { hide(); rest(); return }
-        let watcher = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.watch() } }
-        watcher.tolerance = 0.03
-        RunLoop.main.add(watcher, forMode: .common)
-        self.watcher = watcher
+        Pointer.follow("island") { [weak self] in self?.watch() }
         let news = Timer(timeInterval: 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
         news.tolerance = 1
         RunLoop.main.add(news, forMode: .common)
@@ -186,11 +181,15 @@ final class Island: NSObject, NSWindowDelegate {
     /// How long the pointer rests on the notch first, in steps of 0.08 s.
     static func patience(_ choice: String?) -> Int { choice == "slow" ? 6 : 2 }
 
+    /// Which app someone was using, so the island can suit it.
+    private var front: String { Tiler.lastApp?.bundleURL?.path ?? "" }
+
     func toggle() { if showing { hide() } else { show(byKey: true) } }
 
     func show(byKey: Bool = false, forFiles: Bool = false) {
         guard mode != .open, !Breaks.showing, !StandBy.showing else { return }
         mode = .open
+        Pointer.hurry("island", true)
         folding = false
         round += 1
         far = 0
@@ -205,7 +204,7 @@ final class Island: NSObject, NSWindowDelegate {
         } else { window.orderFrontRegardless() }
         host.send("badges", Badges.latest)
         under = covered
-        host.send("island", shape.merging(["mode": "open", "focus": byKey, "covered": under]) { $1 })
+        host.send("island", shape.merging(["mode": "open", "focus": byKey, "covered": under, "front": front, "frontName": Tiler.lastApp?.localizedName ?? ""]) { $1 })
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
     }
 
@@ -220,6 +219,7 @@ final class Island: NSObject, NSWindowDelegate {
         guard mode != .away else { return }
         let before = mode
         mode = .away
+        Pointer.hurry("island", false)
         folding = true
         round += 1
         near = 0

@@ -24,6 +24,7 @@ const Sill = (() => {
       if (event === 'mac') api.mac = value;
       if (event === 'screens') api.screens = value;
       if (event === 'claude') api.claude = value;
+      if (event === 'shortcuts') api.shortcuts = value;
       api.emit(event, value);
     },
     patch(changes) {
@@ -36,7 +37,7 @@ const Sill = (() => {
       api.state = { ...copy(DEFAULTS), ...first.state };
       // Settings saved by an older version may miss newer parts, so each group is filled in from the defaults.
       for (const [key, value] of Object.entries(DEFAULTS)) if (value && typeof value === 'object' && !Array.isArray(value)) api.state[key] = { ...copy(value), ...api.state[key] };
-      api.screens = first.screens; api.mac = first.mac; api.dock = first.dock || []; api.shared = first.looks || []; api.wanted = first.wanted || null; api.version = first.version || ''; api.lyricBar = first.lyricBar || ''; api.claude = first.claude || { sessions: [], usage: {} };
+      api.screens = first.screens; api.mac = first.mac; api.dock = first.dock || []; api.shared = first.looks || []; api.wanted = first.wanted || null; api.version = first.version || ''; api.lyricBar = first.lyricBar || ''; api.shortcuts = []; api.claude = first.claude || { sessions: [], usage: {} };
       if (first.state.island?.on == null) api.state.island.on = api.screens.some(s => s.notch);
       if (!api.state.island.items) api.state.island.items = firstTiles(api);
     },
@@ -66,7 +67,7 @@ const DEFAULTS = {
   focus: { hide: true, dim: true, clean: false, level: 0.45, idle: 0, keep: [] },
   habits: [{ name: 'Read', days: [] }, { name: 'Exercise', days: [] }], breaks: { on: false, every: 30, length: 30, wait: true }, standBy: { after: 0 }, shelf: [],
   island: { on: false, wait: 'quick', alerts: { badges: true, power: true, events: true, music: false }, items: null, show: 'all', search: true, panel: 'music', panels: {}, app: null, keys: true, beside: true }, makeRoom: true,
-  apps: {}, claude: { on: false, line: false, doneGlow: true, askGlow: true, doneColor: '#30d158', askColor: '#ff9f0a', stay: 'seen', words: true, answer: true },
+  apps: {}, claude: { on: false, line: false, doneGlow: true, askGlow: true, doneColor: '#30d158', askColor: '#ff9f0a', stay: 'seen', words: true, answer: true, chats: false, sound: '' },
   swatches: [], engine: 'google', links: [{ name: 'YouTube', url: 'https://www.youtube.com/results?search_query=%s' }, { name: 'Wikipedia', url: 'https://en.wikipedia.org/w/index.php?search=%s' }, { name: 'GitHub', url: 'https://github.com/search?q=%s' }],
   notes: '', todos: [], pins: [], folders: [], myLooks: [],
   everySpace: true, gadgetsHidden: false, panelSide: 'right', panelEdge: true, panelKey: true,

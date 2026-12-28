@@ -38,6 +38,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Breaks.sync()
         StandBy.sync()
         Claude.sync()
+        ClaudeApp.sync()
         Studio.start()
 
         Tiler.lastApp = NSWorkspace.shared.frontmostApplication
@@ -95,6 +96,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func change(_ changes: [String: Any], except sender: WebHost? = nil) {
         guard !changes.isEmpty else { return }
         Store.shared.patch(changes)
+        if changes["claude"] != nil { ClaudeApp.sync() }
         if changes["makeRoom"] != nil || changes["gadgets"] != nil || changes["positions"] != nil || changes["gadgetsHidden"] != nil { desk?.sync() }
         if ["panelKey", "windowKeys", "windowModifier", "keys", "workspaces"].contains(where: { changes[$0] != nil }) { reloadHotkeys() }
         if changes["clipboard"] != nil { Clipboard.sync() }
