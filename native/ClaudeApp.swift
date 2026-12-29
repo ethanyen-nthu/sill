@@ -29,7 +29,7 @@ enum ClaudeApp {
         /// Right after a chat opens, the page can still show the one before it.
         static let settling = 1.5
         /// "Finished" has to last this long, and a missing Stop button without that word a good deal longer: it also goes away for a moment after a message is sent.
-        static let sure = 1.5, unsure = 10.0
+        static let sure = 2.5, unsure = 10.0
 
         /// Takes in one look, and says whether there is something to tell.
         mutating func see(_ look: Look, at now: Date = Date()) -> Bool {
@@ -93,8 +93,8 @@ enum ClaudeApp {
         if woken != pid { wake(pid, true); woken = pid; say("Getting to know the Claude app"); return }
         busy = true
         queue.async {
-            let pages = read(pid)
-            DispatchQueue.main.async { busy = false; heard(pages) }
+            let pages = read(pid), hidden = away
+            DispatchQueue.main.async { busy = false; heard(pages, hidden) }
         }
     }
 
@@ -181,13 +181,15 @@ enum ClaudeApp {
         }
     }
 
-    nonisolated(unsafe) private static var windows: [AXUIElement] = [], windowsOf: pid_t = 0
+    nonisolated(unsafe) private static var windows: [AXUIElement] = [], windowsOf: pid_t = 0, away = false
 
-    /// The app's windows. macOS only lists those on the Space in front, but one that has been seen can still be asked from any other.
+    /// The app's windows. macOS only lists those on the Space in front, but the main one can still be asked from any other.
+    /// Its page stands still there, so what happened meanwhile is told as soon as it is back in view.
     nonisolated private static func windows(of app: AXUIElement, _ pid: pid_t) -> [AXUIElement] {
         if pid != windowsOf { windows = []; windowsOf = pid }
         windows = windows.filter { !text($0, "AXRole").isEmpty }
         var here = value(app, "AXWindows") as? [AXUIElement] ?? []
+        away = here.isEmpty
         for name in ["AXMainWindow", "AXFocusedWindow"] {
             if let one = value(app, name), CFGetTypeID(one) == AXUIElementGetTypeID() { here.append(one as! AXUIElement) }
         }
@@ -237,7 +239,7 @@ enum ClaudeApp {
         return names.contains { stops.contains($0) } ? "working" : ""
     }
 
-    private static func heard(_ pages: [Page]) {
+    private static func heard(_ pages: [Page], _ hidden: Bool) {
         guard wanted else { return }
         // Out of sight on another Space is not gone.
         if pages.isEmpty, hasWindow(woken) { say("Look at Claude once, so Sill can find it"); return }
@@ -261,7 +263,7 @@ enum ClaudeApp {
             if state != "done" { Claude.leave(id) }
         }
         let states = chats.values.map { $0.state }
-        say(pages.isEmpty ? "No Claude window is open" : states.contains("asking") ? "Claude needs you" : states.contains("working") ? "Claude is working" : now.count > 1 ? "Watching \(now.count) chats" : "Watching the open chat")
+        say(!pages.isEmpty && hidden ? "Out of view, so news waits" : pages.isEmpty ? "No Claude window is open" : states.contains("asking") ? "Claude needs you" : states.contains("working") ? "Claude is working" : now.count > 1 ? "Watching \(now.count) chats" : "Watching the open chat")
     }
 
     static func title(_ text: String) -> String {
