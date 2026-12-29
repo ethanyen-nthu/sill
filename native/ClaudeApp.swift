@@ -44,7 +44,12 @@ enum ClaudeApp {
             } else if ["working", "asking"].contains(state) {
                 let since = quiet ?? now
                 quiet = since
-                if now.timeIntervalSince(since) >= (began && look.line == "done" ? Chat.sure : Chat.unsure) { state = "done"; began = false; quiet = nil }
+                if now.timeIntervalSince(since) >= (began && look.line == "done" ? Chat.sure : Chat.unsure) {
+                    // A question that was closed without an answer is over, but nothing was finished.
+                    state = state == "asking" ? "idle" : "done"
+                    began = false
+                    quiet = nil
+                }
             } else if state.isEmpty { state = "idle" }
             return state != before && !(before.isEmpty && state == "idle")
         }

@@ -235,6 +235,8 @@ enum SelfTest {
         check("manages with the button alone", plain == ["working 2", "done 17"], plain)
         let ended = Look(line: "done", skip: true), question = follow([(0, works), (2, works), (3, ended), (4, ended), (30, Look(stop: true)), (31, works), (40, rest), (43, rest)]), idle = follow([(0, ended), (2, ended), (4, ended)])
         check("a question is not an end", question == ["working 2", "asking 3", "working 30", "done 43"] && idle.isEmpty, question + idle)
+        let closed = follow([(0, works), (2, works), (3, ended), (28, rest), (31, rest), (40, sent), (42, works), (50, rest), (53, rest)])
+        check("a closed question goes quiet", closed == ["working 2", "asking 3", "idle 31", "working 40", "done 53"], closed)
         let marks = ["Physics lab Running Includes an artifact", "Physics lab Awaiting answer", "Physics lab Includes an artifact", "Physics lab"].map { ClaudeApp.mark($0, name: "Physics lab") }
         check("reads the sidebar’s marks", marks == [Look(line: "working"), Look(line: "done", asks: true), rest, rest] && ClaudeApp.mark("Running a shop", name: "Running a shop") == rest && ClaudeApp.mark("Projects", name: "Physics lab") == nil, marks)
         check("either view counts", rest.and(Look(line: "working")) == Look(line: "working") && rest.and(Look(line: "done", asks: true)).asks && blank.and(rest) == rest)
