@@ -218,9 +218,22 @@ enum SelfTest {
         check("sees Apple’s widgets", true, "\(Desk.widgets().count) of \(around.count): " + around.prefix(8).map { "layer \($0["kCGWindowLayer"] ?? "?") \(($0["kCGWindowBounds"] as? [String: Any]).map { "\($0["X"] ?? 0),\($0["Y"] ?? 0) \($0["Width"] ?? 0)x\($0["Height"] ?? 0)" } ?? "")" }.joined(separator: "; "))
         check("knows a full screen", Island.fullScreen([shape(1, 0, 0, 32, 1512, 950)], NSSize(width: 1512, height: 982), inset: 32) && !Island.fullScreen([shape(1, 0, 0, 38, 1512, 944), shape(1, 24, 0, 0, 1512, 982)], NSSize(width: 1512, height: 982), inset: 32))
         // Ordinary chats: what the buttons mean, and when a chat is over.
-        var chat = ClaudeApp.Chat(), told: [String] = []
-        for look in [[], ["Stop response"], ["Stop response", "Stop"], [], ["Stop response"], ["Allow once", "Deny", "Stop response"], ["Stop response"], [], [], []] where chat.see(look) { told.append(chat.state) }
-        check("follows an ordinary chat", told == ["working", "asking", "working", "done"], told)
+        typealias Look = ClaudeApp.Look
+        func follow(_ looks: [(Double, Look)]) -> [String] {
+            var chat = ClaudeApp.Chat(), told: [String] = []
+            let start = Date()
+            for (at, look) in looks where chat.see(look, at: start.addingTimeInterval(at)) { told.append("\(chat.state) \(Int(at))") }
+            return told
+        }
+        let rest = Look(line: "done"), sent = Look(line: "done", stop: true), works = Look(line: "working", stop: true), ask = Look(line: "working", stop: true, asks: true), blank = Look(blind: true)
+        let turn = follow([(0, rest), (2, rest), (3, sent), (4, rest), (5, rest), (6, rest), (7, works), (8, blank), (12, blank), (13, works), (14, ask), (20, works), (30, rest), (31, works), (32, rest), (33, rest), (34, rest), (60, rest)])
+        check("is not done just after a message", turn == ["working 3", "asking 14", "working 20", "done 34"], turn)
+        let second = follow([(0, rest), (2, works), (9, rest), (11, rest), (12, sent), (13, rest), (15, rest), (16, works), (20, rest), (22, rest)])
+        check("follows the next message too", second == ["working 2", "done 11", "working 12", "done 22"], second)
+        let opened = follow([(0, works), (1, works), (2, rest), (4, rest), (9, rest)]), plain = follow([(0, Look()), (2, Look(stop: true)), (3, Look()), (6, Look(stop: true)), (7, Look()), (12, Look()), (17, Look())])
+        check("forgets the chat before", opened.isEmpty, opened)
+        check("manages with the button alone", plain == ["working 2", "done 17"], plain)
+        check("reads the line for screen readers", ClaudeApp.meaning(of: "Claude is responding") == "working" && ClaudeApp.meaning(of: "Claude finished the response") == "done" && ClaudeApp.meaning(of: "Claude is thinking about lunch").isEmpty)
         check("keeps only telling buttons", ["Stop response", "Allow once", "Deny", "Skip"].allSatisfy(ClaudeApp.telling) && !["Stop sharing the plan", "Stop", "My diary", "New chat"].contains(where: ClaudeApp.telling) && ClaudeApp.meaning(["Allow"]).isEmpty)
         check("tidies a chat’s title", ClaudeApp.title("Physics lab - Claude") == "Physics lab" && ClaudeApp.title("Claude").isEmpty, ClaudeApp.title("Physics lab - Claude"))
         check("rests with the pointer", Pointer.pause(sinceMove: 0.5, eager: false) == Pointer.quick && Pointer.pause(sinceMove: 5, eager: false) == Pointer.slow && Pointer.pause(sinceMove: 5, eager: true) == Pointer.quick)

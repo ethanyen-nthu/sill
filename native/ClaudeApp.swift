@@ -2,21 +2,40 @@
 import AppKit
 import ApplicationServices
 
-/// Ordinary chats in the Claude app tell nobody when they are done. Its Stop button does: it is there exactly while Claude works.
-/// Only the names of a few buttons, the chat's title and its address are read, never a message. Needs the Accessibility permission.
+/// Ordinary chats in the Claude app tell nobody when they are done. The page itself does: a line meant for screen readers says whether
+/// Claude is responding or has finished, and a Stop button is there while it works. The line is trusted first, the button where the line is missing.
+/// Only that line, the names of a few buttons, the chat's title and its address are read, never a message. Needs the Accessibility permission.
 @MainActor
 enum ClaudeApp {
-    struct Page: Equatable { var url = "", title = "", buttons: [String] = [] }
-    /// One chat over time. A single look without the Stop button can be the page redrawing itself, two mean that it is over.
+    /// What one look at a page found. A page that gave nothing at all, which happens while it redraws, says nothing about Claude.
+    struct Look: Equatable { var line = "", stop = false, asks = false, blind = false }
+    struct Page { var url = "", title = "", look = Look() }
+    /// One chat over time.
     struct Chat: Equatable {
-        var state = "", quiet = 0
+        var state = ""
+        private var first: Date?, quiet: Date?
+        /// Claude has been seen responding since the last message. Until then "finished" is about the answer before.
+        private var began = false
+        /// Right after a chat opens, the page can still show the one before it.
+        static let settling = 1.5
+        /// "Finished" has to last this long, and a missing Stop button without that word a good deal longer: it also goes away for a moment after a message is sent.
+        static let sure = 1.5, unsure = 10.0
+
         /// Takes in one look, and says whether there is something to tell.
-        mutating func see(_ buttons: [String]) -> Bool {
-            let now = ClaudeApp.meaning(buttons), before = state
-            if !now.isEmpty { state = now; quiet = 0 } else {
-                quiet += 1
-                if state.isEmpty { state = "idle" } else if ["working", "asking"].contains(state), quiet > 1 { state = "done" }
-            }
+        mutating func see(_ look: Look, at now: Date = Date()) -> Bool {
+            guard !look.blind else { return false }
+            guard let first else { self.first = now; return false }
+            guard now.timeIntervalSince(first) >= Chat.settling else { return false }
+            let before = state
+            if look.asks || look.stop || look.line == "working" {
+                quiet = nil
+                if look.line == "working" { began = true } else if !["working", "asking"].contains(state) { began = false }
+                state = look.asks ? "asking" : "working"
+            } else if ["working", "asking"].contains(state) {
+                let since = quiet ?? now
+                quiet = since
+                if now.timeIntervalSince(since) >= (began && look.line == "done" ? Chat.sure : Chat.unsure) { state = "done"; began = false; quiet = nil }
+            } else if state.isEmpty { state = "idle" }
             return state != before && !(before.isEmpty && state == "idle")
         }
     }
@@ -41,8 +60,8 @@ enum ClaudeApp {
             status = ""
             return
         }
-        let timer = Timer(timeInterval: 1.5, repeats: true) { _ in MainActor.assumeIsolated { look() } }
-        timer.tolerance = 0.4
+        let timer = Timer(timeInterval: 1, repeats: true) { _ in MainActor.assumeIsolated { look() } }
+        timer.tolerance = 0.2
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         look()
@@ -83,20 +102,62 @@ enum ClaudeApp {
         return (value(element, "AXChildren") as? [AXUIElement] ?? []).flatMap { pages(in: $0, depth: depth + 1) }
     }
 
+    /// Kept between looks, so that a chat at rest costs a few questions a second and not hundreds. Only used on the queue.
+    private struct Memory { var line: AXUIElement?, misses = 0, looks = 0, buttons: [String] = [], blind = false }
+    nonisolated(unsafe) private static var memories: [String: Memory] = [:]
+
+    nonisolated private static func search(_ page: AXUIElement, _ key: String, _ limit: Int) -> [AXUIElement] {
+        let ask: [String: Any] = ["AXSearchKey": key, "AXDirection": "AXDirectionNext", "AXResultsLimit": limit]
+        var found: CFTypeRef?
+        AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString, ask as CFTypeRef, &found)
+        return found as? [AXUIElement] ?? []
+    }
+
+    /// What the line for screen readers says. Any other live text on the page is passed over.
+    nonisolated static func meaning(of line: String) -> String { line == "Claude is responding" ? "working" : line == "Claude finished the response" ? "done" : "" }
+
+    nonisolated private static func says(_ region: AXUIElement) -> String {
+        for part in value(region, "AXChildren") as? [AXUIElement] ?? [] {
+            let words = text(part, "AXValue"), said = meaning(of: words.isEmpty ? text(part, "AXTitle") : words)
+            if !said.isEmpty { return said }
+        }
+        return ""
+    }
+
+    nonisolated private static func look(at page: AXUIElement, _ url: String) -> Look {
+        var memory = memories[url] ?? Memory(), line = memory.line.map(says) ?? ""
+        if line.isEmpty {
+            // Searched for again each time it is lost, and now and then on a page that never had one.
+            memory.line = nil
+            if memory.misses < 5 || memory.misses % 5 == 0 {
+                for region in search(page, "AXLiveRegionSearchKey", 200) { line = says(region); if !line.isEmpty { memory.line = region; break } }
+            }
+            memory.misses = line.isEmpty ? memory.misses + 1 : 0
+        }
+        // At rest the line alone shows when Claude starts, so the buttons are only looked over now and then.
+        if line != "done" || !memory.buttons.isEmpty || memory.blind || memory.looks % 5 == 0 {
+            let buttons = search(page, "AXButtonSearchKey", 1000)
+            memory.blind = buttons.isEmpty
+            memory.buttons = buttons.map { b in let name = text(b, "AXDescription"); return name.isEmpty ? text(b, "AXTitle") : name }.filter(telling)
+        }
+        memory.looks += 1
+        memories[url] = memory
+        let state = meaning(memory.buttons)
+        return Look(line: line, stop: state == "working", asks: state == "asking", blind: memory.blind && line.isEmpty)
+    }
+
     nonisolated private static func read(_ pid: pid_t) -> [Page] {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 1)
         var out: [Page] = []
         for window in value(app, "AXWindows") as? [AXUIElement] ?? [] {
             for page in pages(in: window) {
-                let ask: [String: Any] = ["AXSearchKey": "AXButtonSearchKey", "AXDirection": "AXDirectionNext", "AXResultsLimit": 400]
-                var found: CFTypeRef?
-                AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString, ask as CFTypeRef, &found)
-                let buttons = found as? [AXUIElement] ?? []
-                let names = buttons.map { b -> String in let name = text(b, "AXDescription"); return name.isEmpty ? text(b, "AXTitle") : name }
-                out.append(Page(url: (value(page, "AXURL") as? URL)?.absoluteString ?? "", title: text(page, "AXTitle"), buttons: names.filter(telling)))
+                // The window's own frame is a page too, without the address of a chat.
+                let url = (value(page, "AXURL") as? URL)?.absoluteString ?? ""
+                if url.hasPrefix("http") { out.append(Page(url: url, title: text(page, "AXTitle"), look: look(at: page, url))) }
             }
         }
+        memories = memories.filter { old in out.contains { $0.url == old.key } }
         return out
     }
 
@@ -119,21 +180,19 @@ enum ClaudeApp {
 
     private static func heard(_ pages: [Page]) {
         guard wanted else { return }
-        // The window's own frame is a page too, without a title or an address of a chat.
-        let open = pages.filter { $0.url.hasPrefix("http") }
         var now: Set<String> = []
-        for page in open {
+        for page in pages {
             let id = "chat " + (URL(string: page.url)?.path ?? page.url)
             guard now.insert(id).inserted else { continue }
             var chat = chats[id] ?? Chat()
-            let news = chat.see(page.buttons)
+            let news = chat.see(page.look)
             chats[id] = chat
             if news { Claude.chat(id, title(page.title), chat.state) }
         }
         // Someone who opens another chat cannot be told about this one any more. Coming back shows them what happened.
         for id in chats.keys where !now.contains(id) { chats.removeValue(forKey: id); Claude.leave(id) }
         let states = chats.values.map { $0.state }
-        say(open.isEmpty ? "No Claude window is open" : states.contains("asking") ? "Claude needs you" : states.contains("working") ? "Claude is working" : "Watching the open chat")
+        say(pages.isEmpty ? "No Claude window is open" : states.contains("asking") ? "Claude needs you" : states.contains("working") ? "Claude is working" : "Watching the open chat")
     }
 
     static func title(_ text: String) -> String {

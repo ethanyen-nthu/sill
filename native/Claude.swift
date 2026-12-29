@@ -421,6 +421,9 @@ enum Claude {
         return choices["\(key)Glow"] as? Bool ?? true ? choices["\(key)Color"] as? String ?? standard : nil
     }
 
+    /// The end of a short glow. Something newly finished starts it again.
+    private static var fading: DispatchWorkItem?, fadingFor = ""
+
     private static func light() {
         let states = sessions.values.map { $0.state }
         if !states.contains("asking") { try? FileManager.default.removeItem(at: folder.appendingPathComponent("asking")) }
@@ -428,7 +431,15 @@ enum Claude {
         App.shared.island?.glow("claude", wanted, rank: 2)
         // Someone who is already looking at Claude needs no lasting reminder. A question stays until it is answered.
         let brief = Store.shared.dict("claude")["stay"] as? String == "brief" || isFront
-        if wanted != nil, brief, !states.contains("asking") { DispatchQueue.main.asyncAfter(deadline: .now() + 6) { seen() } }
+        let over = sessions.filter { ["done", "stopped"].contains($0.value.state) }.map { $0.key }.sorted().joined(separator: "\n")
+        guard wanted != nil, brief, !states.contains("asking") else { fading?.cancel(); fading = nil; fadingFor = ""; return }
+        // What other sessions do meanwhile neither shortens nor stretches it.
+        guard over != fadingFor || fading == nil else { return }
+        fading?.cancel()
+        let fade = DispatchWorkItem { fading = nil; fadingFor = ""; seen() }
+        fading = fade
+        fadingFor = over
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: fade)
     }
 
     private static var isFront: Bool { sessions.values.contains { !$0.host.isEmpty && $0.host == Tiler.lastApp?.bundleIdentifier } }

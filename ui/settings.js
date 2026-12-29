@@ -140,7 +140,14 @@
     return all.filter(a => a.path && !seen.has(a.path) && seen.add(a.path)).slice(0, 24).map(a => ({ name: a.name, path: a.path }));
   }
   const thisApp = () => appsHere().find(a => a.path === appPath) || appsHere()[0];
-  const appGlow = path => isClaude(path) ? !S.claude.on && !S.claude.chats ? '' : S.claude.doneGlow ? S.claude.doneColor : S.claude.askGlow ? S.claude.askColor : '' : S.apps[path]?.glow ? S.apps[path].color || NEWS : '';
+  // Claude's glow in the preview is the real one. While a color is chosen or tried, it shows that instead for a moment.
+  let sampled = '', sampleEnds;
+  const sample = color => { sampled = color; clearTimeout(sampleEnds); sampleEnds = setTimeout(() => { sampled = ''; stage(); strip(); }, 4000); stage(); };
+  const claudeGlow = () => {
+    if (sampled) return sampled; const c = S.claude, now = (Sill.claude.sessions || []).map(x => x.state); if (!c.on && !c.chats) return '';
+    return now.some(x => x === 'asking' || x === 'stopped') ? c.askGlow ? c.askColor : '' : now.includes('done') && c.doneGlow ? c.doneColor : '';
+  };
+  const appGlow = path => isClaude(path) ? claudeGlow() : S.apps[path]?.glow ? S.apps[path].color || NEWS : '';
   const setApp = changes => { const a = thisApp(); return Sill.patch({ apps: { ...S.apps, [a.path]: { ...S.apps[a.path], name: a.name, ...changes } } }); };
   async function loadMenus() {
     const { path } = thisApp(); if (!Sill.mac.windowsAllowed || path === 'claude') return;
@@ -437,6 +444,7 @@ used_percentage is 0 to 100 and resets_at is in Unix seconds. Leave out a limit 
     if (a === 'mac') { Sill.mac[b] = number; stage(); if (final) { clearTimeout(macTimer); attempt(() => Sill.call('mac', { changes: { [b]: number } })); } return; }
     if (id === 'minutes') { minutes = number; return; }
     if (id === 'claude.chats' && raw && !S.island.items.some(t => t.k === 'claude')) Sill.patch({ island: { ...S.island, items: [{ k: 'claude' }, ...S.island.items] } });
+    if (id === 'claude.doneColor' || id === 'claude.askColor') sampled = raw;
     if (id === 'claude.sound' && raw && final) Sill.call('playSound', { name: raw });
     if (id === 'app.glow' || id === 'app.color' || id === 'app.show') { if (final) setApp({ [b]: raw }); return; }
     if (id === 'line') { attempt(() => Sill.call('claudeLine', { on: raw })).then(() => { $('#inspector')._html = ''; controls(); }); return; }
@@ -445,6 +453,7 @@ used_percentage is 0 to 100 and resets_at is in Unix seconds. Leave out a limit 
     if (id.startsWith('kind:')) { raw ? skipped.delete(id.slice(5)) : skipped.add(id.slice(5)); return; }
     if (id === 'login') { attempt(() => Sill.call('loginItem', { on: raw })).then(() => controls()); return; }
     const change = b ? { [a]: { ...S[a], [b]: number } } : { [a]: number };
+    if (sampled === raw) sample(raw);
     if (final) { Sill.patch(change); if (id === 'weather.unit') weather(); } else { Object.assign(S, change); stage(); }
   }
   // Start with the city of this Mac's time zone, so the forecast works before anyone sets it up.
@@ -511,7 +520,7 @@ used_percentage is 0 to 100 and resets_at is in Unix seconds. Leave out a limit 
     else if ('menus' in d) { menusOf.delete(thisApp().path); $('#menuFound').innerHTML = menuList(); loadMenus(); }
     else if (d.addMenu) { const m = foundMenus()[d.addMenu]; menuWords = ''; document.activeElement.blur(); $('#inspector')._html = ''; setApp({ commands: [...(S.apps[thisApp().path]?.commands || []), m] }); toast(`${m.at(-1)} added`); }
     else if (d.dropMenu) setApp({ commands: S.apps[thisApp().path].commands.filter((_, i) => i !== +d.dropMenu) });
-    else if (d.try) attempt(() => Sill.call('tryGlow', { color: d.try === 'app' ? S.apps[thisApp().path]?.color || NEWS : S.claude[d.try] }));
+    else if (d.try) { if (d.try !== 'app') sample(S.claude[d.try]); attempt(() => Sill.call('tryGlow', { color: d.try === 'app' ? S.apps[thisApp().path]?.color || NEWS : S.claude[d.try] })); }
     else if ('claudeOn' in d) attempt(async () => {
       await Sill.call('claudeConnect', { on: true }); toast('Claude Code is connected');
       if (!S.island.items.some(t => t.k === 'claude')) Sill.patch({ island: { ...S.island, items: [{ k: 'claude' }, ...S.island.items] } });
@@ -619,7 +628,7 @@ used_percentage is 0 to 100 and resets_at is in Unix seconds. Leave out a limit 
   $('#inspector').addEventListener('pointerover', e => { const w = e.target.closest('[data-arrangement]'); if (w && w.dataset.arrangement !== arrangement) { arrangement = w.dataset.arrangement; stage(); } });
   let could = Sill.mac.windowsAllowed;
   Sill.on('mac', mac => { if (mac.windowsAllowed && !could) { toast('Sill can move windows now'); if (section === 'apps') loadMenus(); } could = mac.windowsAllowed; });
-  Sill.on('state', all); Sill.on('claude', () => { if (section === 'apps' || section === 'island') { stage(); if (section === 'apps' && !document.activeElement?.matches('input[type=text]')) controls(); } }); Sill.on('mac', all); Sill.on('screens', all);
+  Sill.on('state', all); Sill.on('claude', () => { if (section === 'apps' || section === 'island') { stage(); if (section === 'apps') strip(); if (section === 'apps' && !document.activeElement?.matches('input[type=text]')) controls(); } }); Sill.on('mac', all); Sill.on('screens', all);
   new ResizeObserver(stage).observe($('#stageArea'));
   const playing = () => S.gadgets.music.on ? Gadgets.loadTrack().catch(() => {}) : null;
   setInterval(async () => { if (document.hidden) return; await playing(); stage(); if (section === 'focus') loadRunning(); }, 5000);
