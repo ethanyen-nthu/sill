@@ -109,7 +109,7 @@ Choose **Restore Mac**, quit Sill from its menu bar icon, then delete the app an
 - macOS sets a background for one Space at a time, so Sill applies it to each Space as you visit it.
 - Apple's moving and time-of-day wallpapers may need choosing again after **Restore Mac**.
 - Dimming takes a rest while an app is in full screen, because macOS lets nothing sit behind it there.
-- The Claude Code glow uses its official hooks and the session files in `~/.claude/projects`, For ordinary chats, Sill reads the names of a few buttons (such as Stop) and the title of the chat that is open in the Claude app, never a message. Everything stays on your Mac. Connecting adds lines to `~/.claude/settings.json`. The 5-hour and weekly limits come from Claude Code's status line, or from a file another tool writes.
+- The Claude Code glow uses its official hooks and the session files in `~/.claude/projects`. For ordinary chats, Sill reads what the Claude app tells screen readers: the names of your chats in the sidebar and whether each is running or awaiting an answer, and the names of a few buttons (such as Stop), never a message. Everything stays on your Mac. Connecting adds lines to `~/.claude/settings.json`. The 5-hour and weekly limits come from Claude Code's status line, or from a file another tool writes.
 - macOS keeps other apps' notifications private. The island can tell you how many are new, from the numbers on Dock icons, but not what they say.
 - Gadgets stay on the main display.
 - macOS shows Sill only the windows on the current Space.

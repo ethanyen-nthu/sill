@@ -2,13 +2,23 @@
 import AppKit
 import ApplicationServices
 
-/// Ordinary chats in the Claude app tell nobody when they are done. The page itself does: a line meant for screen readers says whether
-/// Claude is responding or has finished, and a Stop button is there while it works. The line is trusted first, the button where the line is missing.
-/// Only that line, the names of a few buttons, the chat's title and its address are read, never a message. Needs the Accessibility permission.
+/// Ordinary chats in the Claude app tell nobody when they are done. The app's page does, in what it offers to screen readers: the sidebar marks a chat
+/// as running or as awaiting an answer, a line in the open chat says that Claude is responding or has finished, and a Stop button is there while it works.
+/// Only these marks, the names of a few buttons and the chats' names and addresses are read, never a message. Needs the Accessibility permission.
 @MainActor
 enum ClaudeApp {
     /// What one look at a page found. A page that gave nothing at all, which happens while it redraws, says nothing about Claude.
-    struct Look: Equatable { var line = "", stop = false, asks = false, blind = false }
+    struct Look: Equatable {
+        var line = "", stop = false, asks = false, blind = false
+        /// A Skip button alone: a question, if Claude was at work until now.
+        var skip = false
+        /// Two views of the same chat. Work or a question in either one counts, "finished" only when neither has any.
+        func and(_ other: Look) -> Look {
+            if blind { return other }
+            if other.blind { return self }
+            return Look(line: [line, other.line].contains("working") ? "working" : line.isEmpty ? other.line : line, stop: stop || other.stop, asks: asks || other.asks, skip: skip || other.skip)
+        }
+    }
     struct Page { var url = "", title = "", look = Look() }
     /// One chat over time.
     struct Chat: Equatable {
@@ -26,11 +36,11 @@ enum ClaudeApp {
             guard !look.blind else { return false }
             guard let first else { self.first = now; return false }
             guard now.timeIntervalSince(first) >= Chat.settling else { return false }
-            let before = state
-            if look.asks || look.stop || look.line == "working" {
+            let before = state, asks = look.asks || look.skip && !look.stop && ["working", "asking"].contains(state)
+            if asks || look.stop || look.line == "working" {
                 quiet = nil
                 if look.line == "working" { began = true } else if !["working", "asking"].contains(state) { began = false }
-                state = look.asks ? "asking" : "working"
+                state = asks ? "asking" : "working"
             } else if ["working", "asking"].contains(state) {
                 let since = quiet ?? now
                 quiet = since
@@ -45,6 +55,8 @@ enum ClaudeApp {
     private static var busy = false
     private static var woken: pid_t = 0
     private static var chats: [String: Chat] = [:]
+    /// Looks since a chat was last there. The list is empty for a moment while it redraws.
+    private static var missed: [String: Int] = [:]
     /// What the last look found, in a few words, for the Claude page in Sill.
     private(set) static var status = ""
 
@@ -57,6 +69,7 @@ enum ClaudeApp {
             if woken != 0 { wake(woken, false); woken = 0 }
             for id in chats.keys { Claude.leave(id) }
             chats = [:]
+            missed = [:]
             status = ""
             return
         }
@@ -143,28 +156,54 @@ enum ClaudeApp {
         memory.looks += 1
         memories[url] = memory
         let state = meaning(memory.buttons)
-        return Look(line: line, stop: state == "working", asks: state == "asking", blind: memory.blind && line.isEmpty)
+        return Look(line: line, stop: state == "working", asks: state == "asking", blind: memory.blind && line.isEmpty, skip: memory.buttons.contains { $0.lowercased() == "skip" })
+    }
+
+    /// The words the sidebar adds after a chat's name. Nil when the label does not start with the name.
+    nonisolated static func mark(_ label: String, name: String) -> Look? {
+        guard !name.isEmpty, label.hasPrefix(name) else { return nil }
+        let words = label.dropFirst(name.count).trimmingCharacters(in: .whitespaces).lowercased()
+        return Look(line: words.hasPrefix("running") ? "working" : "done", asks: ["awaiting", "waiting", "needs"].contains { words.hasPrefix($0) })
+    }
+
+    nonisolated(unsafe) private static var beside: [Page] = [], turns = 0
+
+    /// Every chat in the sidebar. Looked over every other time, which is soon enough for a chat nobody is watching.
+    nonisolated private static func sidebar(of page: AXUIElement) -> [Page] {
+        search(page, "AXLinkSearchKey", 120).compactMap { link in
+            guard let url = value(link, "AXURL") as? URL, url.path.hasPrefix("/chat/") else { return nil }
+            let label = text(link, "AXDescription")
+            for part in value(link, "AXChildren") as? [AXUIElement] ?? [] {
+                let name = text(part, "AXValue")
+                if let look = mark(label, name: name) { return Page(url: url.absoluteString, title: name, look: look) }
+            }
+            return nil
+        }
     }
 
     nonisolated private static func read(_ pid: pid_t) -> [Page] {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 1)
-        var out: [Page] = []
+        var out: [Page] = [], side: [Page] = []
+        turns += 1
         for window in value(app, "AXWindows") as? [AXUIElement] ?? [] {
             for page in pages(in: window) {
                 // The window's own frame is a page too, without the address of a chat.
                 let url = (value(page, "AXURL") as? URL)?.absoluteString ?? ""
-                if url.hasPrefix("http") { out.append(Page(url: url, title: text(page, "AXTitle"), look: look(at: page, url))) }
+                guard url.hasPrefix("http") else { continue }
+                out.append(Page(url: url, title: text(page, "AXTitle"), look: look(at: page, url)))
+                if turns % 2 == 0 { side += sidebar(of: page) }
             }
         }
         memories = memories.filter { old in out.contains { $0.url == old.key } }
-        return out
+        if turns % 2 == 0 { beside = side }
+        return out.isEmpty ? [] : out + beside
     }
 
     /// Only buttons that say what Claude is doing are kept. Everything else, chat names in the sidebar included, is dropped at once.
     nonisolated static func telling(_ name: String) -> Bool {
         let name = name.lowercased()
-        return name.count < 40 && (stops.contains(name) || yes.contains { name.hasPrefix($0) } || no.contains { name.hasPrefix($0) } || ["skip", "submit"].contains(name))
+        return name.count < 40 && (stops.contains(name) || yes.contains { name.hasPrefix($0) } || no.contains { name.hasPrefix($0) } || name == "skip")
     }
     nonisolated private static let stops: Set<String> = ["stop response", "stop generating", "停止回應", "停止响应", "停止生成", "応答を停止"]
     nonisolated private static let yes = ["allow", "approve", "always allow", "允許", "允许", "許可"]
@@ -174,25 +213,32 @@ enum ClaudeApp {
     nonisolated static func meaning(_ buttons: [String]) -> String {
         let names = buttons.map { $0.lowercased() }
         if names.contains(where: { n in yes.contains { n.hasPrefix($0) } }), names.contains(where: { n in no.contains { n.hasPrefix($0) } }) { return "asking" }
-        if names.contains("skip"), names.contains("submit") { return "asking" }
         return names.contains { stops.contains($0) } ? "working" : ""
     }
 
     private static func heard(_ pages: [Page]) {
         guard wanted else { return }
-        var now: Set<String> = []
+        var now: [String: Page] = [:]
         for page in pages {
             let id = "chat " + (URL(string: page.url)?.path ?? page.url)
-            guard now.insert(id).inserted else { continue }
+            if let other = now[id] { now[id] = Page(url: page.url, title: page.title.isEmpty ? other.title : page.title, look: other.look.and(page.look)) } else { now[id] = page }
+        }
+        for (id, page) in now {
             var chat = chats[id] ?? Chat()
             let news = chat.see(page.look)
             chats[id] = chat
             if news { Claude.chat(id, title(page.title), chat.state) }
         }
-        // Someone who opens another chat cannot be told about this one any more. Coming back shows them what happened.
-        for id in chats.keys where !now.contains(id) { chats.removeValue(forKey: id); Claude.leave(id) }
+        // With the sidebar closed, only the open chat can be followed.
+        for id in chats.keys { missed[id] = now[id] == nil ? (missed[id] ?? 0) + 1 : nil }
+        for id in chats.keys where missed[id] ?? 0 > 9 {
+            let state = chats.removeValue(forKey: id)?.state
+            missed[id] = nil
+            // An end that nobody has seen yet keeps its light.
+            if state != "done" { Claude.leave(id) }
+        }
         let states = chats.values.map { $0.state }
-        say(pages.isEmpty ? "No Claude window is open" : states.contains("asking") ? "Claude needs you" : states.contains("working") ? "Claude is working" : "Watching the open chat")
+        say(pages.isEmpty ? "No Claude window is open" : states.contains("asking") ? "Claude needs you" : states.contains("working") ? "Claude is working" : now.count > 1 ? "Watching \(now.count) chats" : "Watching the open chat")
     }
 
     static func title(_ text: String) -> String {
