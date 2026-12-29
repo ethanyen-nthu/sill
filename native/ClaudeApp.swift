@@ -181,12 +181,33 @@ enum ClaudeApp {
         }
     }
 
+    nonisolated(unsafe) private static var windows: [AXUIElement] = [], windowsOf: pid_t = 0
+
+    /// The app's windows. macOS only lists those on the Space in front, but one that has been seen can still be asked from any other.
+    nonisolated private static func windows(of app: AXUIElement, _ pid: pid_t) -> [AXUIElement] {
+        if pid != windowsOf { windows = []; windowsOf = pid }
+        windows = windows.filter { !text($0, "AXRole").isEmpty }
+        var here = value(app, "AXWindows") as? [AXUIElement] ?? []
+        for name in ["AXMainWindow", "AXFocusedWindow"] {
+            if let one = value(app, name), CFGetTypeID(one) == AXUIElementGetTypeID() { here.append(one as! AXUIElement) }
+        }
+        for window in here where !windows.contains(where: { CFEqual($0, window) }) { windows.append(window) }
+        return windows
+    }
+
+    /// Whether the app has a window at all, on any Space.
+    private static func hasWindow(_ pid: pid_t) -> Bool {
+        (CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).contains {
+            $0["kCGWindowOwnerPID"] as? Int == Int(pid) && $0["kCGWindowLayer"] as? Int == 0 && (($0["kCGWindowBounds"] as? [String: Any])?["Height"] as? Double ?? 0) > 300
+        }
+    }
+
     nonisolated private static func read(_ pid: pid_t) -> [Page] {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 1)
         var out: [Page] = [], side: [Page] = []
         turns += 1
-        for window in value(app, "AXWindows") as? [AXUIElement] ?? [] {
+        for window in windows(of: app, pid) {
             for page in pages(in: window) {
                 // The window's own frame is a page too, without the address of a chat.
                 let url = (value(page, "AXURL") as? URL)?.absoluteString ?? ""
@@ -218,6 +239,8 @@ enum ClaudeApp {
 
     private static func heard(_ pages: [Page]) {
         guard wanted else { return }
+        // Out of sight on another Space is not gone.
+        if pages.isEmpty, hasWindow(woken) { say("Look at Claude once, so Sill can find it"); return }
         var now: [String: Page] = [:]
         for page in pages {
             let id = "chat " + (URL(string: page.url)?.path ?? page.url)
