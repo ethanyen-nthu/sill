@@ -228,7 +228,7 @@ enum SelfTest {
         let rest = Look(line: "done"), sent = Look(line: "done", stop: true), works = Look(line: "working", stop: true), ask = Look(line: "working", stop: true, asks: true), blank = Look(blind: true)
         let turn = follow([(0, rest), (2, rest), (3, sent), (4, rest), (5, rest), (6, rest), (7, works), (8, blank), (12, blank), (13, works), (14, ask), (20, works), (30, rest), (31, works), (32, rest), (33, rest), (35, rest), (60, rest)])
         check("is not done just after a message", turn == ["working 3", "asking 14", "working 20", "done 35"], turn)
-        let second = follow([(0, rest), (2, works), (9, rest), (12, rest), (14, rest), (15, rest), (16, works), (20, rest), (23, rest)])
+        let second = follow([(0, rest), (2, works), (9, rest), (12, rest), (13, sent), (14, rest), (15, rest), (16, works), (20, rest), (23, rest)])
         check("follows the next message too", second == ["working 2", "done 12", "working 13", "done 23"], second)
         let opened = follow([(0, works), (1, works), (2, rest), (4, rest), (9, rest)]), plain = follow([(0, Look()), (2, Look(stop: true)), (3, Look()), (6, Look(stop: true)), (7, Look()), (12, Look()), (17, Look())])
         check("forgets the chat before", opened.isEmpty, opened)
