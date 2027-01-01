@@ -73,7 +73,7 @@ enum Studio {
     /// One job at a time, in the order they came.
     private static var jobs: [String] = []
     private static func add(_ job: String) {
-        guard SelfTest.folder == nil || SelfTest.real else { return }
+        guard SelfTest.folder == nil || SelfTest.real || job.hasPrefix("look:") else { return }
         if !jobs.contains(job) { jobs.append(job) }
         next()
     }

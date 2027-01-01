@@ -31,6 +31,7 @@ enum Commands {
             app.change(changes.filter { editable.contains($0.key) }, except: host)
         case "setBackground":
             guard let images = args["images"] as? [[String: Any]], !images.isEmpty else { throw Problem(text: "No picture was made") }
+            if SelfTest.real { SelfTest.note(images) }
             do { try Wallpaper.set(images) } catch { throw Problem(text: "The picture could not be saved: \(error.localizedDescription)") }
         case "pickPhoto": return Wallpaper.pickPhoto()
         case "photoThumb": return Wallpaper.photoThumb(args["id"] as? String)

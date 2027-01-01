@@ -31,6 +31,7 @@ enum SelfTest {
 
     static func run(into folder: URL) {
         Task { @MainActor in
+            atFirst = screenPicture()
             await native(folder)
             await pages(folder)
             if real { await forReal(folder) }
@@ -345,22 +346,23 @@ enum SelfTest {
     }
 
     /// The whole way for real: a look, then background, icons and folders together, then one Undo.
+    private static func screenPicture() -> String { NSScreen.screens.first.flatMap { NSWorkspace.shared.desktopImageURL(for: $0)?.path } ?? "" }
+    private static var atFirst = ""
     private static func forReal(_ folder: URL) async {
         let home = folder.appendingPathComponent("Home", isDirectory: true), plain = home.path + "/Desktop/Plain"
         Folders.home = home
         let main = open("index.html", "settings", NSSize(width: 1240, height: 780))
         await wait(5)
-        func screenPicture() -> String { NSScreen.screens.first.flatMap { NSWorkspace.shared.desktopImageURL(for: $0)?.path } ?? "" }
         func tell(_ script: String) async -> String {
-            _ = await ask(main, "window.TOLD='';(async()=>{\(script)})().then(v=>{window.TOLD='ok '+JSON.stringify(v??null)},e=>{window.TOLD='no '+e.message})")
+            _ = await ask(main, "(()=>{window.TOLD='';(async()=>{\(script)})().then(v=>{window.TOLD='ok '+JSON.stringify(v??null)},e=>{window.TOLD='no '+e.message})})()")
             for _ in 0..<80 { await wait(0.5); let told = await ask(main, "window.TOLD||''"); if !told.isEmpty { return told } }
             return "no answer"
         }
-        let was = (picture: screenPicture(), style: MacSettings.current()["iconStyle"] as? String ?? "")
+        let was = (style: MacSettings.current()["iconStyle"] as? String ?? "", count: 0)
         let first = await tell("await Studio.apply('sea', { background: true, layout: false, mac: false })")
         await wait(2)
         let sea = screenPicture()
-        check("real: a look changes the background", first.hasPrefix("ok") && sea != was.picture, "\(first) \(sea)")
+        check("real: a look changes the background", first.hasPrefix("ok") && sea != atFirst, "\(first) \(sea)")
         let matched = await tell("const bg = Studio.looks().canyon.background; return Match.everything(bg, () => Studio.setBackground(bg))")
         await wait(3)
         let canyon = screenPicture(), mac = MacSettings.current()
@@ -382,7 +384,7 @@ enum SelfTest {
         check("real: turning it off leaves nothing running", Store.shared.state["schedule"] == nil && Store.shared.state["mode"] == nil)
         MacSettings.restore()
         await wait(3)
-        check("real: Restore brings the first background back", screenPicture() == was.picture && MacSettings.current()["iconStyle"] as? String == was.style, screenPicture())
+        check("real: Restore brings the first background back", screenPicture() == atFirst && MacSettings.current()["iconStyle"] as? String == was.style, screenPicture())
         main.close()
     }
 
