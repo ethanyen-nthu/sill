@@ -91,7 +91,7 @@ final class Island: NSObject, NSWindowDelegate {
 
     // MARK: Music beside the notch
 
-    private static let ear: CGFloat = 38
+    private static let ear: CGFloat = 46
     private var song: [String: Any] = [:]
     private var ears = false
 
@@ -110,7 +110,19 @@ final class Island: NSObject, NSWindowDelegate {
     }
     private func rested() { if mode == .away, !folding { rest() } }
 
+    private var lives: [String: String] = [:]
+    /// What Claude is doing, beside the closed notch. A song gives way to it.
+    private var liveNow: String? { lives["try"] ?? lives["claude"] }
+
+    func live(_ source: String, _ state: String?) {
+        guard lives[source] != state else { return }
+        lives[source] = state
+        liveChanged()
+    }
+    func liveChanged() { if Island.on { rested() } }
+
     private var wantsEars: Bool {
+        if liveNow != nil, let screen, Island.notch(of: screen) != nil { return !covered }
         guard Island.settings["beside"] as? Bool ?? true, song["playing"] as? Bool ?? false, let screen, Island.notch(of: screen) != nil else { return false }
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         return !Island.covered(list, middle: screen.frame.midX, mine: ProcessInfo.processInfo.processIdentifier) && !Island.fullScreen(list, screen.frame.size, inset: screen.safeAreaInsets.top)
@@ -271,7 +283,7 @@ final class Island: NSObject, NSWindowDelegate {
         place(NSSize(width: (notch?.width ?? 180) + 160 + (ears ? Island.ear * 2 : 0), height: (notch?.height ?? 4) + 60))
         window.alphaValue = 1
         window.orderFrontRegardless()
-        host.send("island", shape.merging(["mode": "rest", "covered": covered, "ear": ears ? Double(Island.ear) : 0]) { $1 })
+        host.send("island", shape.merging(["mode": "rest", "covered": covered, "ear": ears ? Double(Island.ear) : 0, "live": ears ? liveNow ?? "" : "", "used": Claude.used]) { $1 })
     }
 
     /// The page knows how tall its tiles are.

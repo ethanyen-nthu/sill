@@ -107,6 +107,7 @@ enum Claude {
             sessions = [:]
             for id in permits.keys { drop(id) }
             App.shared.island?.glow("claude", nil)
+            App.shared.island?.live("claude", nil)
         }
         try write(now)
         save(on ? ["on": true] : ["on": false, "line": false])
@@ -420,7 +421,17 @@ enum Claude {
         usage = numbers
         usageAt = Date()
         tell()
+        App.shared.island?.liveChanged()
     }
+
+    /// The 5-hour limit in a few letters, for beside the notch.
+    static var used: String {
+        guard let five = usage["five_hour"] as? [String: Any] ?? (usage["five_hour"] as? [String: Double]), let part = (five["used_percentage"] as? NSNumber)?.doubleValue else { return "" }
+        if let ends = (five["resets_at"] as? NSNumber)?.doubleValue, ends < Date().timeIntervalSince1970 { return "" }
+        return "\(Int(part.rounded()))%"
+    }
+
+    static func settingsChanged() { light() }
 
     // MARK: Showing it
 
@@ -437,6 +448,8 @@ enum Claude {
         if !states.contains("asking") { try? FileManager.default.removeItem(at: folder.appendingPathComponent("asking")) }
         let wanted = states.contains("asking") || states.contains("stopped") ? color("ask", "#ff9f0a") : states.contains("done") ? color("done", "#30d158") : nil
         App.shared.island?.glow("claude", wanted, rank: 2)
+        let now = ["asking", "stopped", "done", "working"].first { states.contains($0) }
+        App.shared.island?.live("claude", Store.shared.dict("claude")["beside"] as? Bool ?? true ? now : nil)
         // Someone who is already looking at Claude needs no lasting reminder. A question stays until it is answered.
         let brief = Store.shared.dict("claude")["stay"] as? String == "brief" || isFront
         let over = sessions.filter { ["done", "stopped"].contains($0.value.state) }.map { $0.key }.sorted().joined(separator: "\n")
@@ -447,7 +460,7 @@ enum Claude {
         let fade = DispatchWorkItem { fading = nil; fadingFor = ""; seen() }
         fading = fade
         fadingFor = over
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: fade)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: fade)
     }
 
     private static var isFront: Bool { sessions.values.contains { !$0.host.isEmpty && $0.host == Tiler.lastApp?.bundleIdentifier } }

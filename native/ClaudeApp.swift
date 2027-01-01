@@ -97,9 +97,10 @@ enum ClaudeApp {
         let pid = app.processIdentifier
         if woken != pid { wake(pid, true); woken = pid; say("Getting to know the Claude app"); return }
         busy = true
+        let behind = !app.isActive
         queue.async {
-            let pages = read(pid), hidden = away
-            DispatchQueue.main.async { busy = false; heard(pages, hidden) }
+            let pages = read(pid, behind: behind)
+            DispatchQueue.main.async { busy = false; heard(pages) }
         }
     }
 
@@ -186,15 +187,13 @@ enum ClaudeApp {
         }
     }
 
-    nonisolated(unsafe) private static var windows: [AXUIElement] = [], windowsOf: pid_t = 0, away = false
+    nonisolated(unsafe) private static var windows: [AXUIElement] = [], windowsOf: pid_t = 0
 
     /// The app's windows. macOS only lists those on the Space in front, but the main one can still be asked from any other.
-    /// Its page stands still there, so what happened meanwhile is told as soon as it is back in view.
     nonisolated private static func windows(of app: AXUIElement, _ pid: pid_t) -> [AXUIElement] {
         if pid != windowsOf { windows = []; windowsOf = pid }
         windows = windows.filter { !text($0, "AXRole").isEmpty }
         var here = value(app, "AXWindows") as? [AXUIElement] ?? []
-        away = here.isEmpty
         for name in ["AXMainWindow", "AXFocusedWindow"] {
             if let one = value(app, name), CFGetTypeID(one) == AXUIElementGetTypeID() { here.append(one as! AXUIElement) }
         }
@@ -209,16 +208,24 @@ enum ClaudeApp {
         }
     }
 
-    nonisolated private static func read(_ pid: pid_t) -> [Page] {
+    /// While no part of its window shows, the app stops describing what changes on its page, unless it is asked to do something there.
+    /// Scrolling to the first button, which sits in the fixed top corner, moves nothing and is enough.
+    nonisolated private static func stir(_ page: AXUIElement) {
+        if let calm = search(page, "AXButtonSearchKey", 1).first { AXUIElementPerformAction(calm, "AXScrollToVisible" as CFString) }
+    }
+
+    nonisolated private static func read(_ pid: pid_t, behind: Bool) -> [Page] {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 1)
         var out: [Page] = [], side: [Page] = []
         turns += 1
-        for window in windows(of: app, pid) {
+        let all = windows(of: app, pid)
+        for window in all {
             for page in pages(in: window) {
                 // The window's own frame is a page too, without the address of a chat.
                 let url = (value(page, "AXURL") as? URL)?.absoluteString ?? ""
                 guard url.hasPrefix("http") else { continue }
+                if behind, turns % 2 == 1 { stir(page) }
                 out.append(Page(url: url, title: text(page, "AXTitle"), look: look(at: page, url)))
                 if turns % 2 == 0 { side += sidebar(of: page) }
             }
@@ -244,7 +251,7 @@ enum ClaudeApp {
         return names.contains { stops.contains($0) } ? "working" : ""
     }
 
-    private static func heard(_ pages: [Page], _ hidden: Bool) {
+    private static func heard(_ pages: [Page]) {
         guard wanted else { return }
         // Out of sight on another Space is not gone.
         if pages.isEmpty, hasWindow(woken) { say("Look at Claude once, so Sill can find it"); return }
@@ -268,7 +275,7 @@ enum ClaudeApp {
             if state != "done" { Claude.leave(id) }
         }
         let states = chats.values.map { $0.state }
-        say(!pages.isEmpty && hidden ? "Out of view, so news waits" : pages.isEmpty ? "No Claude window is open" : states.contains("asking") ? "Claude needs you" : states.contains("working") ? "Claude is working" : now.count > 1 ? "Watching \(now.count) chats" : "Watching the open chat")
+        say(pages.isEmpty ? "No Claude window is open" : states.contains("asking") ? "Claude needs you" : states.contains("working") ? "Claude is working" : now.count > 1 ? "Watching \(now.count) chats" : "Watching the open chat")
     }
 
     static func title(_ text: String) -> String {

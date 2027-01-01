@@ -40,6 +40,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Claude.sync()
         ClaudeApp.sync()
         Studio.start()
+        Icons.start()
 
         Tiler.lastApp = NSWorkspace.shared.frontmostApplication
         let workspace = NSWorkspace.shared.notificationCenter
@@ -89,6 +90,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mac["displayHolder"] = Breaks.holder ?? ""
         mac["loginItem"] = SMAppService.mainApp.status == .enabled
         mac["windowsAllowed"] = Tiler.allowed
+        mac["canTintAll"] = Icons.canTintAll
         mac["canRestore"] = Store.shared.state["originals"] != nil
         return mac
     }
@@ -96,7 +98,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func change(_ changes: [String: Any], except sender: WebHost? = nil) {
         guard !changes.isEmpty else { return }
         Store.shared.patch(changes)
-        if changes["claude"] != nil { ClaudeApp.sync(); ClaudeUsage.sync(Claude.connected || ClaudeApp.wanted) }
+        if changes["claude"] != nil { ClaudeApp.sync(); ClaudeUsage.sync(Claude.connected || ClaudeApp.wanted); Claude.settingsChanged() }
         if changes["makeRoom"] != nil || changes["gadgets"] != nil || changes["positions"] != nil || changes["gadgetsHidden"] != nil { desk?.sync() }
         if ["panelKey", "windowKeys", "windowModifier", "keys", "workspaces"].contains(where: { changes[$0] != nil }) { reloadHotkeys() }
         if changes["clipboard"] != nil { Clipboard.sync() }

@@ -47,19 +47,23 @@ const Island = (() => {
     return PANELS[show] ? { ...state, island: { ...state.island, show: 'panel', panel: show } } : state;
   }
   /// Everything on show now, one app's own controls included.
-  function showing(state) {
+  function showing(state, real) {
+    const inside = real && groupOf(openGroup); if (inside) return [{ k: 'back', id: inside.id, name: inside.name }, ...inside.apps.map(a => ({ k: 'app', name: a.name, path: a.path }))];
     const { show, app } = state.island; if (show !== 'app') return items(state).filter(known); if (!app) return [];
     return [{ k: 'about', path: app.path, name: app.name }, ...(state.apps[app.path]?.commands || []).map(c => ({ k: 'menu', id: c.join(' › '), path: app.path, steps: c })), ...tools(...helpers(app.path)).filter(known).map(t => ({ ...t, wide: true })), ...(windows.some(w => w.path === app.path) ? [{ k: 'wins', path: app.path }] : [])];
   }
   // As wide as its tiles need, so a small panel is a small island.
   const columns = tiles => { if (tiles[0]?.k === 'about') return 4; const each = tiles.map(size); return Math.max(4, Math.min(8, Math.max(Math.ceil(Math.sqrt(each.reduce((n, t) => n + t.w * t.h, 0) * 2.4)), ...each.map(t => t.w)))); };
+  /// The group that is open. Its apps take the place of the tiles until someone goes back.
+  let openGroup = '';
+  const groupOf = id => (Sill.state.groups || []).find(g => g.id === id);
   const key = t => [t.k, t.id || t.path || t.url || ''].join(':');
   const claudeOn = s => s.claude.on || s.claude.chats;
   const isTall = t => !!t.wide && !!TOOLS[t.k].tall && claudeOn(Sill.state);
   const size = t => t.wide ? { w: 4, h: isTall(t) ? TOOLS[t.k].tall : TOOLS[t.k].h } : TOOLS[t.k] || INNER[t.k] || { w: 1, h: 1 };
   const label = t => TOOLS[t.k]?.name || DOES[t.id]?.name || t.name;
-  const glyph = t => t.k === 'do' ? DOES[t.id]?.icon || t.id : t.k === 'link' ? 'web' : t.k === 'shortcut' ? 'zap' : t.k === 'folder' ? 'folder' : t.k === 'app' ? 'app' : TOOLS[t.k]?.icon || t.k;
-  const known = t => t && ((TOOLS[t.k] && (t.k !== 'lyrics' || Sill.lyricBar)) || (t.k === 'do' && DOES[t.id]) || (['app', 'folder'].includes(t.k) && t.path) || (t.k === 'link' && t.url) || (t.k === 'shortcut' && t.id));
+  const glyph = t => t.k === 'do' ? DOES[t.id]?.icon || t.id : t.k === 'link' ? 'web' : t.k === 'shortcut' ? 'zap' : t.k === 'folder' || t.k === 'group' ? 'folder' : t.k === 'app' ? 'app' : TOOLS[t.k]?.icon || t.k;
+  const known = t => t && ((TOOLS[t.k] && (t.k !== 'lyrics' || Sill.lyricBar)) || (t.k === 'do' && DOES[t.id]) || (['app', 'folder'].includes(t.k) && t.path) || (t.k === 'link' && t.url) || (t.k === 'shortcut' && t.id) || (t.k === 'group' && groupOf(t.id)));
 
   // ---- Drawing ----
   const picture = path => `<span class="i-pic" data-icon="${esc(path)}">${pictures.has(path) ? `<img src="${pictures.get(path)}" alt="" draggable="false">` : ''}${badges[path] ? `<span class="i-badge">${esc(badges[path])}</span>` : ''}</span>`;
@@ -71,7 +75,7 @@ const Island = (() => {
   const span = ms => { const m = Math.max(0, Math.round(ms / 6e4)), d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24; return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`; };
   const short = n => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(n < 1e5 ? 1 : 0)}k` : `${n}`;
   function limit(name, data, count, unit, each) {
-    const ends = data?.resets_at * 1000, now = Date.now(); if (typeof data?.used_percentage !== 'number') return { name, value: '–', note: 'Not known yet' };
+    const ends = data?.resets_at * 1000, now = Date.now(); if (typeof data?.used_percentage !== 'number') return { name, value: '–', note: Sill.claude.usageProblem || 'Asking Claude Code' };
     if (ends && ends <= now) return { name, value: '–', note: `Started over ${span(now - ends)} ago` };
     return { name, value: `${Math.round(data.used_percentage)}%`, part: data.used_percentage / 100, note: ends ? `${unit} ${Math.max(1, Math.min(count, count - Math.ceil((ends - now) / each) + 1))}/${count}, ${span(ends - now)} left` : '' };
   }
@@ -85,10 +89,10 @@ const Island = (() => {
   const draw = {
     sessions(s) {
       const all = (Sill.claude.sessions || []).slice(0, 12);
-      return `<div class="i-list i-sessions">${all.length ? `<ul>${all.map(x => `<li><button data-claude title="Go to Claude"><i class="i-dot ${x.state}"${dotColor(s, x.state)}></i><span>${esc(x.project || 'Session')}</span><small>${x.wants && x.state === 'asking' ? esc(x.wants) : STATES[x.state] || ''}${x.since ? `, ${span(Date.now() - x.since)}` : ''}</small></button></li>`).join('')}</ul>` : `<p class="i-empty">${claudeOn(s) ? 'Sessions from the last 12 hours show here' : 'Connect Claude Code under Apps in Sill'}</p>`}</div>`;
+      return `<div class="i-list i-sessions">${all.length ? `<ul>${all.map(x => `<li><button data-claude title="Go to Claude"><i class="i-dot ${x.state}"${dotColor(s, x.state)}></i><span>${esc(x.project || 'Session')}</span><small>${x.wants && x.state === 'asking' ? esc(x.wants) : STATES[x.state] || ''}${x.since ? `, ${span(Date.now() - x.since)}` : ''}</small></button></li>`).join('')}</ul>` : `<p class="i-empty">${claudeOn(s) ? 'Sessions from the last 12 hours show here' : 'Turn it on under Claude in Sill'}</p>`}</div>`;
     },
     claude(s) {
-      if (!claudeOn(s)) return `<div class="i-line">${icon('claude', 22)}${words('Claude', 'Connect it under Apps in Sill')}<button class="i-word" data-settings>Set Up</button></div>`;
+      if (!claudeOn(s)) return `<div class="i-line">${icon('claude', 22)}${words('Claude', 'Turn it on under Claude in Sill')}<button class="i-word" data-settings>Set Up</button></div>`;
       const { s: now, meters, old, busy } = claudeNow(), state = now?.state || '';
       return `<div class="i-claude"><button data-claude title="Go to Claude"><i class="i-dot ${state}"${dotColor(s, state)}></i><span class="i-text"><b>${STATES[state] || 'Claude'}</b><small>${esc(old || (busy > 1 ? `${busy} working` : (now?.state === 'asking' && now.wants) || now?.project) || 'Send Claude Code a message')}</small></span></button>${meters.map(m => `<span class="i-meter"><span><b>${m.name}</b><em>${m.value}</em></span><i class="i-bar${m.part >= .9 ? ' full' : m.part >= .75 ? ' high' : ''}"><i style="transform:scaleX(${Math.min(1, m.part || 0)})"></i></i><small>${esc(m.note)}</small></span>`).join('')}</div>`;
     },
@@ -122,6 +126,8 @@ const Island = (() => {
     windows: () => Sill.mac.windowsAllowed ? `<div class="i-zones">${['left', 'right', 'leftThird', 'middleThird', 'rightThird', 'fill', 'putBack'].map(z => `<button data-zone="${z}" title="${ZONES[z][0]}" aria-label="${ZONES[z][0]}">${zoneIcon(z)}</button>`).join('')}</div>` : `<div class="i-line">${icon('windows', 22)}${words('Move Window', 'Needs Accessibility')}<button class="i-word" data-allow>Allow…</button></div>`,
   };
   function small(t) {
+    if (t.k === 'back') return `<button class="i-small" data-back title="Back"><span class="i-pic glyph">${icon('back2', 19)}</span><span>${esc(t.name)}</span></button>`;
+    if (t.k === 'group') { const g = groupOf(t.id); return `<button class="i-small" data-group="${esc(t.id)}" title="${esc(g.name)}"><span class="i-pic i-group">${g.apps.slice(0, 4).map(a => `<i data-icon="${esc(a.path)}">${pictures.has(a.path) ? `<img src="${pictures.get(a.path)}" alt="">` : ''}</i>`).join('')}</span><span>${esc(g.name)}</span></button>`; }
     if (t.k === 'do') { const d = DOES[t.id], on = d.on?.(); return `<button class="i-small" data-do="${t.id}"${d.on ? ` aria-pressed="${!!on}"` : ''}><span class="i-pic glyph">${icon(glyph(t), 19)}</span><span>${d.name}</span></button>`; }
     if (t.k === 'shortcut') return `<button class="i-small" data-shortcut="${esc(t.id)}" title="${esc(t.name)}"><span class="i-pic glyph">${icon('zap', 19)}</span><span>${esc(t.name)}</span></button>`;
     const pic = t.k === 'link' ? `<span class="i-pic glyph">${icon('web', 19)}</span>` : picture(t.path);
@@ -132,7 +138,7 @@ const Island = (() => {
   // Redraws only the tiles that changed, and never one that is being typed in.
   function render(root, state, facts, shape) {
     if (!root.firstChild) root.innerHTML = `<div class="i-shape"></div><header class="i-top"><span class="i-day"></span><span class="i-power"></span></header><div class="i-find" role="search">${icon('search', 17)}<input id="i-query" placeholder="Search or type a command" aria-label="Search apps, windows and files, or type a command" role="combobox" aria-expanded="false" aria-controls="i-found" spellcheck="false" autocomplete="off"><button class="i-round" data-settings aria-label="Customize" title="Customize">${icon('sliders', 17)}</button></div><div class="i-asks"></div><div class="i-tiles"></div><ul class="i-found" id="i-found" role="listbox" hidden></ul><p class="i-error" role="status"></p>`;
-    const list = showing(state), cols = columns(list);
+    const list = showing(state, !root.closest('.mini-island')), cols = columns(list);
     root.classList.add('isle'); root.classList.toggle('no-search', !state.island.search); root.style.setProperty('--cols', cols); root.style.setProperty('--wide', `${cols * 82 + 28}px`); root.style.setProperty('--top', `${shape.top || 30}px`); root.style.setProperty('--room', `${shape.room || 900}px`);
     const colors = themeVars(state.style, state.background); root.style.setProperty('--accent', colors['--g-accent']); root.style.setProperty('--on-accent', colors['--g-on-accent']);
     const battery = facts.stats?.battery, put = (node, html) => { if (node._html !== html) { node._html = html; node.innerHTML = html; } };
@@ -184,7 +190,7 @@ const Island = (() => {
   async function live(root) {
     await Sill.start();
     const s = Sill.state; if (!Sill.saved.island) Sill.patch({ island: s.island });
-    root.innerHTML = '<section id="i-board" aria-label="Island"></section><div id="i-ears"><i></i><span class="i-cover"></span><span class="i-bars"><i></i><i></i><i></i><i></i></span></div><div id="i-glow"></div><aside class="isle i-notice" id="i-notice" role="status"><div class="i-shape"></div><p></p></aside>';
+    root.innerHTML = '<section id="i-board" aria-label="Island"></section><div id="i-ears"><i></i><span class="i-cover"></span><span class="i-mark"></span><span class="i-bars"><i></i><i></i><i></i><i></i></span><span class="i-say"></span></div><div id="i-glow"></div><aside class="isle i-notice" id="i-notice" role="status"><div class="i-shape"></div><p></p></aside>';
     const board = $('#i-board'), note = $('#i-notice'); let shape = { top: 32, notch: 186, room: 900 }, open = false, told = '', beat = 0, saving, before = .5;
     let front = '', frontName = ''; const view = () => suited(s, front, frontName);
     const has = k => showing(view()).some(t => t.k === k); let asking;
@@ -211,9 +217,9 @@ const Island = (() => {
     setInterval(() => { if (open) facts(); }, 2500);
     const shut = node => { if (!node.classList.contains('open')) return; node.classList.remove('open'); node.classList.add('closing'); setTimeout(() => node.classList.remove('closing'), 260); };
     Sill.on('island', e => {
-      if (e.top) shape = { ...shape, ...e }; held = null; if (e.mode !== 'rest') root.classList.remove('rest', 'playing');
-      if (e.mode === 'open') { open = true; if ('front' in e) { front = e.front; frontName = e.frontName || ''; } board.classList.toggle('covered', !!e.covered); error = ''; clear(); note.classList.remove('open', 'closing'); draw(); for (const n of $$('[data-ask]', board)) n._at = performance.now(); void board.offsetHeight; board.classList.add('open'); if (e.focus) $(s.island.search ? '#i-query' : '.i-tiles button', board)?.focus({ preventScroll: true }); facts(); }
-      else if (e.mode === 'rest') { root.style.setProperty('--notch', `${shape.notch || 180}px`); root.style.setProperty('--nib', `${shape.notch ? shape.top : 4}px`); root.classList.toggle('rest', !open); root.classList.toggle('under', !!e.covered); root.style.setProperty('--ear', `${e.ear || 0}px`); root.classList.toggle('playing', !!e.ear && !open); }
+      if (e.top) shape = { ...shape, ...e }; held = null; if (e.mode !== 'rest') root.classList.remove('rest', 'playing', 'live');
+      if (e.mode === 'open') { open = true; openGroup = ''; if ('front' in e) { front = e.front; frontName = e.frontName || ''; } board.classList.toggle('covered', !!e.covered); error = ''; clear(); note.classList.remove('open', 'closing'); draw(); for (const n of $$('[data-ask]', board)) n._at = performance.now(); void board.offsetHeight; board.classList.add('open'); if (e.focus) $(s.island.search ? '#i-query' : '.i-tiles button', board)?.focus({ preventScroll: true }); facts(); }
+      else if (e.mode === 'rest') { root.style.setProperty('--notch', `${shape.notch || 180}px`); root.style.setProperty('--nib', `${shape.notch ? shape.top : 4}px`); root.classList.toggle('rest', !open); root.classList.toggle('under', !!e.covered); root.style.setProperty('--ear', `${e.ear || 0}px`); root.classList.toggle('playing', !!e.ear && !open && !e.live); besides(!open && e.ear ? e.live : '', e.used); }
       else if (e.mode === 'cover') { board.classList.toggle('covered', e.covered); }
       else if (e.mode === 'meter') {
         const v = Math.max(0, Math.min(1, e.value)), bar = $('.i-level i', note), glyph = e.kind === 'brightness' ? 'sun' : v ? 'volume' : 'mute';
@@ -227,6 +233,13 @@ const Island = (() => {
         void note.offsetHeight; note.classList.add('open');
       } else { open = false; shut(board); shut(note); if (board.contains(document.activeElement)) document.activeElement.blur(); }
     });
+    // Claude beside the closed notch: working with the 5-hour limit, done, or waiting for you.
+    function besides(state, used) {
+      root.classList.toggle('live', !!state); if (!state) return; const box = $('#i-ears'), ask = state === 'asking' || state === 'stopped';
+      box.dataset.live = ask ? 'ask' : state; box.style.setProperty('--say', ask ? s.claude.askColor : state === 'done' ? s.claude.doneColor : '#fff');
+      const mark = $('.i-mark', box), say = $('.i-say', box), html = ask ? icon('ask', 19) : state === 'done' ? icon('check', 19) : used ? esc(used) : '<i></i><i></i><i></i>';
+      if (!mark.firstChild) mark.innerHTML = icon('claude', 19); if (say._html !== html) { say._html = html; say.innerHTML = html; }
+    }
     Sill.on('glow', g => { root.classList.toggle('glowing', !!g.color); if (g.color) root.style.setProperty('--glow', g.color); });
     Sill.on('claude', () => { if (open) draw(); });
     Sill.on('meter', m => { if (m.kind === 'volume') { level = m.value; if (open) draw(); } });
@@ -238,6 +251,7 @@ const Island = (() => {
     // A tile is left alone while it is pressed. A drag to another app ends without telling the page.
     board.addEventListener('pointerdown', e => { held = e.target.closest('[data-tile]'); });
     for (const event of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(event, () => { held = null; });
+    Sill.on('icons', () => { pictures.clear(); for (const n of $$('[data-tile]', board)) n._html = ''; if (open) draw(); });
     Sill.on('state', c => { if (c.shelf) held = null; if (open || c.island) draw(); }); Sill.on('mac', () => { if (open) draw(); });
     const redrawTile = k => { const n = $(`[data-tile^="${k}:"]`, board); if (n) { n._html = ''; n.innerHTML = draws(k); n._html = n.innerHTML; } };
     const draws = k => inside({ k }, s, Gadgets.facts());
@@ -262,7 +276,7 @@ const Island = (() => {
     board.addEventListener('submit', e => { e.preventDefault(); const box = $('#i-todo', board), text = box.value.trim(); if (!text) return; box.value = ''; box.blur(); Sill.patch({ todos: [...s.todos, { text, done: false }] }); const n = $('#i-todo', board); n.focus(); $('ul', n.closest('.i-list')).scrollTop = 1e5; });
     document.addEventListener('keydown', e => {
       if (e.isComposing) return;
-      if (e.key === 'Escape') { e.preventDefault(); if (query) clear(); else Sill.call('hideIsland'); }
+      if (e.key === 'Escape') { e.preventDefault(); if (query) clear(); else if (openGroup) { openGroup = ''; draw(); } else Sill.call('hideIsland'); }
       if (e.target.id === 'i-query' && query.trim()) {
         const all = found(), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
         if (step) { e.preventDefault(); picked = Math.max(0, Math.min(all.length - 1, picked + step)); search(board); } else if (e.key === 'Enter') { e.preventDefault(); choose(all[picked]); }
@@ -281,6 +295,8 @@ const Island = (() => {
         // A card that has only just appeared under the pointer is not answered by accident.
         if (performance.now() - card._at > 600) await ask('claudeAnswer', { id: card.dataset.ask, allow: d.answer === 'yes' });
       }
+      else if (d.group) { openGroup = d.group; draw(); }
+      else if ('back' in d) { openGroup = ''; draw(); }
       else if ('claude' in d) ask('claudeOpen');
       else if (d.shortcut) ask('runShortcut', { name: d.shortcut });
       else if (d.jump) ask('jump', { id: +d.jump });
@@ -304,5 +320,5 @@ const Island = (() => {
       else if ('settings' in d) ask('settings');
     });
   }
-  return { live, render, TOOLS, DOES, PANELS, suited, items, withItems, key, label, glyph, known };
+  return { live, render, TOOLS, DOES, PANELS, suited, limit, claudeNow, items, withItems, key, label, glyph, known };
 })();

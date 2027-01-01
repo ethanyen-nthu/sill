@@ -4,7 +4,7 @@ import AppKit
 /// The Dock, Finder and appearance settings Sill may change. Nothing outside this list is ever written.
 @MainActor
 enum MacSettings {
-    enum Kind { case bool, int, string, noDelay, choice([String]), folder }
+    enum Kind { case bool, int, string, noDelay, choice([String]), folder, color }
 
     struct Item {
         let domain: String
@@ -33,6 +33,9 @@ enum MacSettings {
         "shotFormat": Item(domain: "com.apple.screencapture", key: "type", kind: .choice(["png", "jpg", "heic"]), fallback: "png", restart: "SystemUIServer"),
         "shotShadow": Item(domain: "com.apple.screencapture", key: "disable-shadow", kind: .bool, fallback: false, restart: "SystemUIServer"),
         "shotPreview": Item(domain: "com.apple.screencapture", key: "show-thumbnail", kind: .bool, fallback: true, restart: nil),
+        "iconStyle": Item(domain: global, key: "AppleIconAppearanceTheme", kind: .choice(["TintedDark", "TintedLight", "ClearDark", "ClearLight", "RegularDark", "RegularLight", "RegularAutomatic"]), fallback: "", restart: "Dock"),
+        "iconTintName": Item(domain: global, key: "AppleIconAppearanceTintColor", kind: .choice(["Other"]), fallback: "", restart: nil),
+        "iconTint": Item(domain: global, key: "AppleIconAppearanceCustomTintColor", kind: .color, fallback: "", restart: "Dock"),
         "accent": Item(domain: global, key: "AppleAccentColor", kind: .int, fallback: 99, restart: nil),
     ]
 
@@ -61,7 +64,7 @@ enum MacSettings {
                 else if let text = value as? String { out[id] = ["1", "true", "yes"].contains(text.lowercased()) }
                 else { out[id] = item.fallback }
             case .int: out[id] = (value as? NSNumber)?.intValue ?? item.fallback
-            case .string, .choice, .folder: out[id] = (value as? String) ?? item.fallback
+            case .string, .choice, .folder, .color: out[id] = (value as? String) ?? item.fallback
             case .noDelay: out[id] = (value as? NSNumber).map { $0.doubleValue == 0 } ?? false
             }
         }
@@ -95,7 +98,11 @@ enum MacSettings {
             case .string:
                 guard let text = value as? String, ["left", "bottom", "right"].contains(text) else { continue }
                 write(item, ["-string", text])
+            case .color:
+                guard let text = value as? String, text.range(of: #"^[01]\.\d{1,6} [01]\.\d{1,6} [01]\.\d{1,6} 1\.0$"#, options: .regularExpression) != nil else { continue }
+                write(item, ["-string", text])
             case .choice(let allowed):
+                if id == "iconStyle", value as? String == "" { remove(item); break }
                 guard let text = value as? String, allowed.contains(text) else { continue }
                 write(item, ["-string", text])
             case .folder:
@@ -161,7 +168,14 @@ enum MacSettings {
     /// Saved once, before the first change, so "Restore" returns to how the Mac was before Sill.
     static func rememberOriginals() {
         let store = Store.shared
-        guard store.state["originals"] == nil else { return }
+        if let saved = store.state["originals"] as? [String: Any], var values = saved["values"] as? [String: Any] {
+            // Settings that a newer Sill has learned to change.
+            let missing = items.filter { values[$0.key] == nil }
+            guard !missing.isEmpty else { return }
+            for (id, item) in missing { values[id] = raw(item) ?? NSNull() }
+            store.patch(["originals": saved.merging(["values": values]) { $1 }])
+            return
+        }
         var values: [String: Any] = [:]
         for (id, item) in items { values[id] = raw(item) ?? NSNull() }
         var pictures: [String: String] = [:]

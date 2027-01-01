@@ -65,6 +65,11 @@ enum SelfTest {
         check("tidy sorts files", moved == 3 && sorted.contains("Images/a 2.png") && sorted.contains("Screenshots/Screenshot 1.png") && sorted.contains("c.zzz"), moved)
         let back = Tidy.undo()
         check("tidy can be undone", back == 3 && Set((try? files.subpathsOfDirectory(atPath: desk.path)) ?? []) == before, back)
+        // By month, and only files that have been there a while.
+        let fresh = (try? Tidy.plan(Tidy.Way(["by": "month", "days": 30])))?["counts"] as? [String: Int] ?? ["?": 1]
+        check("leaves new files alone", fresh.isEmpty, fresh)
+        let month = (try? Tidy.plan(Tidy.Way(["by": "month"])))?["counts"] as? [String: Int] ?? [:]
+        check("sorts by month", month.count == 1 && month.keys.first?.hasPrefix("20") == true, month)
         Tidy.desktop = home
 
         // Folder icons, on the same folder.
@@ -240,6 +245,13 @@ enum SelfTest {
         let marks = ["Physics lab Running Includes an artifact", "Physics lab Awaiting answer", "Physics lab Includes an artifact", "Physics lab"].map { ClaudeApp.mark($0, name: "Physics lab") }
         check("reads the sidebar’s marks", marks == [Look(line: "working"), Look(line: "done", asks: true), rest, rest] && ClaudeApp.mark("Running a shop", name: "Running a shop") == rest && ClaudeApp.mark("Projects", name: "Physics lab") == nil, marks)
         check("either view counts", rest.and(Look(line: "working")) == Look(line: "working") && rest.and(Look(line: "done", asks: true)).asks && blank.and(rest) == rest)
+        let usage = ClaudeUsage.reply(Data(#"{"type":"control_response","response":{"subtype":"success","request_id":"sill","response":{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":1,"resets_at":"2027-01-01T03:30:00.123456+00:00"},"seven_day":{"utilization":83.5,"resets_at":null}}}}}"#.utf8)) ?? [:]
+        let reported = ClaudeUsage.numbers(usage) ?? [:]
+        check("reads the limits Claude Code reports", reported["five_hour"]?["used_percentage"] == 1 && reported["five_hour"]?["resets_at"].map { abs($0 - 1_798_774_200.1) < 1 } == true && reported["seven_day"] == ["used_percentage": 83.5], reported)
+        check("has a layer above full-screen apps", Above.works)
+        let tiles = ["b", "a", "", "c"].map { ["tile-data": ["file-data": ["_CFURLString": $0.isEmpty ? "" : "file:///Applications/\($0).app/"]]] as [String: Any] }
+        let arranged = DockOrder.sorted(tiles, by: ["/Applications/a.app", "/Applications/b.app"]).map(DockOrder.path)
+        check("arranges the Dock and keeps every tile", arranged == ["/Applications/a.app", "/Applications/b.app", "", "/Applications/c.app"], arranged)
         check("reads the line for screen readers", ClaudeApp.meaning(of: "Claude is responding") == "working" && ClaudeApp.meaning(of: "Claude finished the response") == "done" && ClaudeApp.meaning(of: "Claude is thinking about lunch").isEmpty)
         check("keeps only telling buttons", ["Stop response", "Allow once", "Deny", "Skip"].allSatisfy(ClaudeApp.telling) && !["Stop sharing the plan", "Stop", "My diary", "New chat"].contains(where: ClaudeApp.telling) && ClaudeApp.meaning(["Allow"]).isEmpty)
         check("tidies a chat’s title", ClaudeApp.title("Physics lab - Claude") == "Physics lab" && ClaudeApp.title("Claude").isEmpty, ClaudeApp.title("Physics lab - Claude"))
@@ -297,13 +309,24 @@ enum SelfTest {
         check("main window opens", await ask(main, "document.querySelectorAll('.card').length") == "15", await ask(main, "document.querySelectorAll('.card').length"))
         await picture(main, "0-welcome", folder)
         _ = await ask(main, "document.querySelector('#news .main')?.click()")
-        let count = Int(await ask(main, "document.querySelectorAll('#nav button').length")) ?? 0
-        check("has all its sections", count == 15, count)
-        for index in 0..<count {
-            let name = await ask(main, "(document.querySelectorAll('#nav button')[\(index)].click(), document.querySelectorAll('#nav button')[\(index)].dataset.section)")
-            await wait(2)
+        let names = (await ask(main, "document.body.dataset.sections")).split(separator: ",").map(String.init)
+        check("has all its sections", names.count == 21, names.count)
+        for (index, name) in names.enumerated() {
+            _ = await ask(main, "(()=>{const b=document.createElement('button');b.dataset.section='\(name)';document.body.append(b);b.click();b.remove()})()")
+            await wait(name == "icons" || name == "dockorder" ? 4 : 1.6)
+            check("\(name) has something to show", await ask(main, "document.querySelector('#inspector h1')?.textContent ? 'yes' : 'no'") == "yes")
             await picture(main, "\(index + 1)-\(name)", folder)
         }
+        // Real icons of this Mac, drawn again in one color.
+        _ = await ask(main, """
+        (async () => { const all = [...Sill.dock.slice(1), ...(await Sill.call('iconApps')).filter(a => !a.sealed)].filter((a, i, l) => l.findIndex(b => b.path === a.path) === i).slice(0, 20), c = document.createElement('canvas'); c.width = 20 * 110; c.height = 330; const g = c.getContext('2d'); g.fillStyle = '#4b5563'; g.fillRect(0, 0, c.width, c.height);
+          for (const [i, a] of all.entries()) { const p = new Image(); p.src = await Sill.call('iconPicture', { path: a.path }); await p.decode(); g.drawImage(p, i * 110, 0, 108, 108); g.drawImage(Paint.app(p, '#9aa4b0', 'dark', 220), i * 110, 110, 108, 108); g.drawImage(Paint.app(p, '#b4636e', 'light', 220), i * 110, 220, 108, 108); }
+          window.SHEET = c.toDataURL('image/png').split(',')[1]; })().catch(e => { window.SHEET = 'x' + e.message; })
+        """)
+        for _ in 0..<60 { if await ask(main, "window.SHEET ? 'yes' : ''") == "yes" { break }; await wait(0.5) }
+        let sheet = Data(base64Encoded: await ask(main, "window.SHEET || ''"))
+        check("draws app icons in one color", (sheet?.count ?? 0) > 20_000, sheet?.count ?? 0)
+        try? sheet?.write(to: folder.appendingPathComponent("icons.png"))
         check("main window has no script errors", await ask(main, "SELFTEST.join(' | ')") == "", await ask(main, "SELFTEST.join(' | ')"))
         main.close()
 

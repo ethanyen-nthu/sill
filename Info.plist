@@ -7,8 +7,8 @@
 <key>CFBundleExecutable</key><string>Sill</string>
 <key>CFBundleIconFile</key><string>Sill</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.9.1</string>
-<key>CFBundleVersion</key><string>12</string>
+<key>CFBundleShortVersionString</key><string>3.0</string>
+<key>CFBundleVersion</key><string>13</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>LSArchitecturePriority</key><array><string>arm64</string><string>x86_64</string></array>
@@ -19,7 +19,7 @@
 <key>NSCalendarsUsageDescription</key><string>Sill shows your next events in the Up Next gadget. It never changes your calendar.</string>
 <key>NSDesktopFolderUsageDescription</key><string>Sill uses this to find files when you search, and to sort loose files when you use Tidy.</string>
 <key>NSDocumentsFolderUsageDescription</key><string>Sill uses this to find files when you search.</string>
-<key>NSDownloadsFolderUsageDescription</key><string>Sill uses this to find files when you search.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>Sill uses this to find files when you search, and to sort loose files when you use Tidy.</string>
 <key>NSCameraUsageDescription</key><string>Sill shows you the camera as a mirror when you click Mirror. Nothing is recorded or saved.</string>
 <key>NSAppleEventsUsageDescription</key><string>Sill uses this to switch between light and dark mode, and to show and control what is playing in Spotify or Music.</string>
 </dict></plist>

@@ -1,7 +1,7 @@
 // Sill: make your Mac yours. Copyright (C) 2026 ethanyen-nthu and contributors. SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 
-/// Sorts loose files on the desktop into folders, and can put every one of them back.
+/// Sorts loose files on the desktop or in Downloads into folders, and can put every one of them back.
 @MainActor
 enum Tidy {
     /// Changed only by the self-test, which works on a folder of its own.
@@ -16,6 +16,32 @@ enum Tidy {
         ("Code", ["py", "js", "ts", "html", "css", "c", "cpp", "h", "hpp", "swift", "java", "json", "ipynb", "sh", "sql", "xml", "yml", "yaml"]),
     ]
 
+    static var downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+
+    /// Where, by what, and only files left alone for this many days.
+    struct Way: Equatable {
+        var place = "desktop", by = "kind", days = 0.0
+        @MainActor var folder: URL { place == "downloads" ? Tidy.downloads : Tidy.desktop }
+        init(_ args: [String: Any] = [:]) {
+            if args["place"] as? String == "downloads" { place = "downloads" }
+            if args["by"] as? String == "month" { by = "month" }
+            days = min(max((args["days"] as? NSNumber)?.doubleValue ?? 0, 0), 3650)
+        }
+    }
+
+    private static let months: DateFormatter = {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM MMMM"
+        return format
+    }()
+
+    private static func date(of url: URL) -> Date {
+        let facts = try? url.resourceValues(forKeys: [.addedToDirectoryDateKey, .contentModificationDateKey])
+        return facts?.addedToDirectoryDate ?? facts?.contentModificationDate ?? Date()
+    }
+    private static func group(of url: URL, _ way: Way) -> String { way.by == "month" ? months.string(from: date(of: url)) : kind(of: url) }
+
     private static func kind(of url: URL) -> String {
         let name = url.lastPathComponent
         for start in ["Screenshot", "Screen Shot", "Screen Recording", "CleanShot", "截圖", "截屏", "螢幕截圖", "螢幕錄影"] where name.hasPrefix(start) { return "Screenshots" }
@@ -24,35 +50,38 @@ enum Tidy {
     }
 
     /// Loose files only. Folders, apps, aliases and hidden files stay where they are.
-    private static func loose() throws -> [URL] {
+    private static func loose(_ way: Way) throws -> [URL] {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isAliasFileKey, .isPackageKey]
-        guard let all = try? FileManager.default.contentsOfDirectory(at: desktop, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
-            throw Problem(text: "macOS did not let Sill see your desktop. Allow it under Files & Folders in Privacy & Security.")
+        guard let all = try? FileManager.default.contentsOfDirectory(at: way.folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
+            throw Problem(text: "macOS did not let Sill see \(way.place == "downloads" ? "Downloads" : "your desktop"). Allow it under Files & Folders in Privacy & Security.")
         }
         return all.filter { url in
             guard let values = try? url.resourceValues(forKeys: Set(keys)) else { return false }
-            return values.isRegularFile == true && values.isAliasFile != true && values.isPackage != true
+            guard values.isRegularFile == true, values.isAliasFile != true, values.isPackage != true else { return false }
+            // Still arriving.
+            if ["crdownload", "download", "part", "partial", "opdownload"].contains(url.pathExtension.lowercased()) { return false }
+            return way.days == 0 || Date().timeIntervalSince(date(of: url)) > way.days * 86400
         }
     }
 
-    static func plan() throws -> [String: Any] {
+    static func plan(_ way: Way = Way()) throws -> [String: Any] {
         var counts: [String: Int] = [:]
-        for url in try loose() { counts[kind(of: url), default: 0] += 1 }
+        for url in try loose(way) { counts[group(of: url, way), default: 0] += 1 }
         return ["counts": counts, "undo": (Store.shared.state["tidied"] as? [[String]])?.count ?? 0]
     }
 
-    static func run(_ chosen: Set<String>) throws -> Int {
+    static func run(_ chosen: Set<String>, _ way: Way = Way()) throws -> Int {
         var moved: [[String]] = []
         var made: [String] = []
         // Saved even if a file refuses to move, so whatever did move can go back.
         defer { if !moved.isEmpty { Store.shared.patch(["tidied": moved, "tidiedFolders": made]) } }
-        for url in try loose() {
-            let name = kind(of: url)
+        for url in try loose(way) {
+            let name = group(of: url, way)
             guard chosen.contains(name) else { continue }
-            let folder = desktop.appendingPathComponent(name, isDirectory: true)
+            let folder = way.folder.appendingPathComponent(name, isDirectory: true)
             if !FileManager.default.fileExists(atPath: folder.path) {
                 do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false) }
-                catch { throw Problem(text: "The folder \(name) could not be made on your desktop") }
+                catch { throw Problem(text: "The folder \(name) could not be made there") }
                 made.append(folder.path)
             }
             let place = free(folder.appendingPathComponent(url.lastPathComponent))

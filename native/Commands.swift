@@ -14,7 +14,7 @@ enum Commands {
         "look", "background", "style", "gadgets", "positions", "notes", "todos", "clock", "weather", "myLooks",
         "everySpace", "gadgetsHidden", "panelSide", "panelEdge", "panelKey", "pins", "folders",
         "windowKeys", "windowModifier", "windowGap", "world", "countdown", "frame", "dayNight", "keys", "workspaces", "clipboard", "seen", "focus", "fresh", "filesAsked",
-        "habits", "breaks", "standBy", "swatches", "links", "engine", "island", "shelf", "apps", "claude", "makeRoom",
+        "habits", "breaks", "standBy", "swatches", "links", "engine", "island", "shelf", "apps", "claude", "makeRoom", "icons", "groups",
     ]
 
     static func run(_ command: String, _ args: [String: Any], from host: WebHost) throws -> Any? {
@@ -22,7 +22,7 @@ enum Commands {
         // The self-test draws everything but leaves the Mac as it is.
         if SelfTest.folder != nil {
             if command == "setBackground" { SelfTest.note(args["images"] as? [[String: Any]] ?? []); return nil }
-            if ["mac", "restore", "timer", "music", "open", "tile", "web", "pickColor", "breakNow", "standBy", "lyricBar", "setVolume", "airDrop", "reveal", "sidePanel"].contains(command) { return nil }
+            if ["mac", "restore", "timer", "music", "open", "tile", "web", "pickColor", "breakNow", "standBy", "lyricBar", "setVolume", "airDrop", "reveal", "sidePanel", "arrangeDock", "dockBack", "paintIcon", "clearIcons", "showIcons", "allowIcons", "askUsage", "tidyPlan", "tidy", "untidy"].contains(command) { return nil }
         }
         switch command {
         case "boot": return app.snapshot()
@@ -59,11 +59,24 @@ enum Commands {
             app.refreshMacSoon()
         case "restore":
             MacSettings.restore()
+            let painted = Store.shared.dict("icons")["painted"] as? [String] ?? []
+            _ = Icons.clear(painted)
+            if !painted.isEmpty { app.change(["icons": Store.shared.dict("icons").merging(["painted": [String]()]) { $1 }]) }
+            try? DockOrder.putBack()
             var dayNight = Store.shared.dict("dayNight")
             dayNight["on"] = false
             app.change(["gadgetsHidden": true, "dayNight": dayNight])
             app.refreshMacSoon()
         case "apps": return Launcher.apps()
+        case "iconApps": return Icons.apps()
+        case "iconPicture": return Icons.original(try path(args))
+        case "paintIcon": try Icons.paint(try path(args), args["data"] as? String ?? "")
+        case "clearIcons": return Icons.clear(args["paths"] as? [String] ?? [])
+        case "showIcons": Icons.show()
+        case "allowIcons": Icons.allow()
+        case "arrangeDock": try DockOrder.set(args["order"] as? [String] ?? [])
+        case "dockBack": try DockOrder.putBack()
+        case "askUsage": ClaudeUsage.refresh(after: 5)
         case "icon": return Pictures.icon(try path(args))
         case "open":
             guard NSWorkspace.shared.open(URL(fileURLWithPath: try path(args))) else { throw Problem(text: "That could not be opened") }
@@ -107,8 +120,8 @@ enum Commands {
             for name in ["Desktop", "Documents", "Downloads"] {
                 _ = try? FileManager.default.contentsOfDirectory(atPath: NSHomeDirectory() + "/" + name)
             }
-        case "tidyPlan": return try Tidy.plan()
-        case "tidy": return try Tidy.run(Set(args["kinds"] as? [String] ?? []))
+        case "tidyPlan": return try Tidy.plan(Tidy.Way(args))
+        case "tidy": return try Tidy.run(Set(args["kinds"] as? [String] ?? []), Tidy.Way(args))
         case "untidy": return Tidy.undo()
         case "clean":
             app.tuck()
@@ -167,7 +180,8 @@ enum Commands {
             try Claude.open()
         case "tryGlow":
             app.island?.glow("try", args["color"] as? String, rank: 3)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { app.island?.glow("try", nil) }
+            if let state = args["state"] as? String { app.island?.live("try", state) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { app.island?.glow("try", nil); app.island?.live("try", nil) }
         case "sidePanel":
             app.island?.hide()
             app.panel?.toggle()
