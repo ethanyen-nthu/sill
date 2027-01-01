@@ -276,14 +276,16 @@ final class Island: NSObject, NSWindowDelegate {
     /// Closed: only the glow is left, or nothing at all. It never takes a click.
     private func rest() {
         ears = wantsEars
-        guard shining != nil || ears, let screen, !Breaks.showing, !StandBy.showing else { ears = false; window.orderOut(nil); return }
+        // Under another app's strip there is no room beside the camera, so what Claude does shows just below it.
+        let strip = covered, below = strip && liveNow != nil
+        guard shining != nil || ears || below, let screen, !Breaks.showing, !StandBy.showing else { ears = false; window.orderOut(nil); return }
         window.ignoresMouseEvents = true
         window.level = Island.high
         let notch = Island.notch(of: screen)
         place(NSSize(width: (notch?.width ?? 180) + 160 + (ears ? Island.ear * 2 : 0), height: (notch?.height ?? 4) + 60))
         window.alphaValue = 1
         window.orderFrontRegardless()
-        host.send("island", shape.merging(["mode": "rest", "covered": covered, "ear": ears ? Double(Island.ear) : 0, "live": ears ? liveNow ?? "" : "", "used": Claude.used]) { $1 })
+        host.send("island", shape.merging(["mode": "rest", "covered": strip, "ear": ears ? Double(Island.ear) : 0, "live": ears || below ? liveNow ?? "" : "", "below": below, "used": Claude.used]) { $1 })
     }
 
     /// The page knows how tall its tiles are.

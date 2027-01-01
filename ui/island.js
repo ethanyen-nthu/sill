@@ -190,7 +190,7 @@ const Island = (() => {
   async function live(root) {
     await Sill.start();
     const s = Sill.state; if (!Sill.saved.island) Sill.patch({ island: s.island });
-    root.innerHTML = '<section id="i-board" aria-label="Island"></section><div id="i-ears"><i></i><span class="i-cover"></span><span class="i-mark"></span><span class="i-bars"><i></i><i></i><i></i><i></i></span><span class="i-say"></span></div><div id="i-glow"></div><aside class="isle i-notice" id="i-notice" role="status"><div class="i-shape"></div><p></p></aside>';
+    root.innerHTML = '<section id="i-board" aria-label="Island"></section><div id="i-ears"><i></i><span class="i-cover"></span><span class="i-mark"></span><span class="i-bars"><i></i><i></i><i></i><i></i></span><span class="i-say"></span></div><div id="i-tab"></div><div id="i-glow"></div><aside class="isle i-notice" id="i-notice" role="status"><div class="i-shape"></div><p></p></aside>';
     const board = $('#i-board'), note = $('#i-notice'); let shape = { top: 32, notch: 186, room: 900 }, open = false, told = '', beat = 0, saving, before = .5;
     let front = '', frontName = ''; const view = () => suited(s, front, frontName);
     const has = k => showing(view()).some(t => t.k === k); let asking;
@@ -217,9 +217,9 @@ const Island = (() => {
     setInterval(() => { if (open) facts(); }, 2500);
     const shut = node => { if (!node.classList.contains('open')) return; node.classList.remove('open'); node.classList.add('closing'); setTimeout(() => node.classList.remove('closing'), 260); };
     Sill.on('island', e => {
-      if (e.top) shape = { ...shape, ...e }; held = null; if (e.mode !== 'rest') root.classList.remove('rest', 'playing', 'live');
+      if (e.top) shape = { ...shape, ...e }; held = null; if (e.mode !== 'rest') root.classList.remove('rest', 'playing', 'live', 'below');
       if (e.mode === 'open') { open = true; openGroup = ''; if ('front' in e) { front = e.front; frontName = e.frontName || ''; } board.classList.toggle('covered', !!e.covered); error = ''; clear(); note.classList.remove('open', 'closing'); draw(); for (const n of $$('[data-ask]', board)) n._at = performance.now(); void board.offsetHeight; board.classList.add('open'); if (e.focus) $(s.island.search ? '#i-query' : '.i-tiles button', board)?.focus({ preventScroll: true }); facts(); }
-      else if (e.mode === 'rest') { root.style.setProperty('--notch', `${shape.notch || 180}px`); root.style.setProperty('--nib', `${shape.notch ? shape.top : 4}px`); root.classList.toggle('rest', !open); root.classList.toggle('under', !!e.covered); root.style.setProperty('--ear', `${e.ear || 0}px`); root.classList.toggle('playing', !!e.ear && !open && !e.live); besides(!open && e.ear ? e.live : '', e.used); }
+      else if (e.mode === 'rest') { root.style.setProperty('--notch', `${shape.notch || 180}px`); root.style.setProperty('--nib', `${shape.notch ? shape.top : 4}px`); root.classList.toggle('rest', !open); root.classList.toggle('under', !!e.covered); root.style.setProperty('--ear', `${e.ear || 0}px`); root.classList.toggle('playing', !!e.ear && !open && !e.live); besides(!open ? e.live : '', e.used, e.below); }
       else if (e.mode === 'cover') { board.classList.toggle('covered', e.covered); }
       else if (e.mode === 'meter') {
         const v = Math.max(0, Math.min(1, e.value)), bar = $('.i-level i', note), glyph = e.kind === 'brightness' ? 'sun' : v ? 'volume' : 'mute';
@@ -234,11 +234,12 @@ const Island = (() => {
       } else { open = false; shut(board); shut(note); if (board.contains(document.activeElement)) document.activeElement.blur(); }
     });
     // Claude beside the closed notch: working with the 5-hour limit, done, or waiting for you.
-    function besides(state, used) {
-      root.classList.toggle('live', !!state); if (!state) return; const box = $('#i-ears'), ask = state === 'asking' || state === 'stopped';
+    function besides(state, used, below) {
+      root.classList.toggle('live', !!state && !below); root.classList.toggle('below', !!state && !!below); if (!state) return; const box = $('#i-ears'), ask = state === 'asking' || state === 'stopped';
       box.dataset.live = ask ? 'ask' : state; box.style.setProperty('--say', ask ? s.claude.askColor : state === 'done' ? s.claude.doneColor : '#fff');
       const mark = $('.i-mark', box), say = $('.i-say', box), html = ask ? icon('ask', 19) : state === 'done' ? icon('check', 19) : used ? esc(used) : '<i></i><i></i><i></i>';
       if (!mark.firstChild) mark.innerHTML = icon('claude', 19); if (say._html !== html) { say._html = html; say.innerHTML = html; }
+      const tab = $('#i-tab'), words = ask ? 'Needs you' : state === 'done' ? 'Done' : ''; tab.dataset.live = ask ? 'ask' : state; tab.style.setProperty('--say', ask ? s.claude.askColor : state === 'done' ? s.claude.doneColor : '#fff'); if (tab.textContent !== words) tab.innerHTML = words ? `${icon(ask ? 'ask' : 'check', 15)}<span>${words}</span>` : '';
     }
     Sill.on('glow', g => { root.classList.toggle('glowing', !!g.color); if (g.color) root.style.setProperty('--glow', g.color); });
     Sill.on('claude', () => { if (open) draw(); });
