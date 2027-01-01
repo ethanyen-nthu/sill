@@ -710,7 +710,7 @@
     else if (d.folderColor) Sill.patch({ tint: { ...S.tint, color: d.folderColor } });
     else if ('folderAuto' in d) Sill.patch({ tint: { ...S.tint, color: '' } });
     else if ('folderApply' in d) { const n = await attempt(async () => Sill.call('setFolderIcons', { data: await Match.folderData(folderColor(), S.tint.mark) })); if (n) toast(n === 1 ? 'Folder updated' : `${n} folders updated`); }
-    else if ('folderMatch' in d) { folderWork = 'Coloring…'; controls(); const n = await attempt(() => asOne(() => Match.folders(bgNow()))); folderWork = ''; if (n != null) toast(n ? n === 1 ? '1 folder has its new color' : `${n} folders have their new color` : 'There are no folders there to color'); all(); }
+    else if ('folderMatch' in d) { folderWork = 'Coloring…'; controls(); const r = await attempt(() => asOne(() => Match.folders(bgNow()))), n = r?.count; folderWork = ''; if (r?.problem) toast(r.problem); else if (r) toast(n ? n === 1 ? '1 folder has its new color' : `${n} folders have their new color` : 'There are no folders there to color'); all(); }
     else if ('folderClear' in d) { const n = await attempt(() => Sill.call('clearFolders')); if (n != null) toast(n === 1 ? 'The folder is as it was' : `${n} folders are as they were`); }
     else if ('daynight' in d) working(() => startPair('daynight'));
     else if ('modes' in d) working(() => startPair('modes'));

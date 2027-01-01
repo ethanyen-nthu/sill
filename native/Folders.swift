@@ -49,16 +49,21 @@ enum Folders {
     }
 
     /// Colors every folder in the chosen places, and the ones picked by hand. Folders no longer among them get their own icon back.
-    static func match(_ base64: String, places wanted: [String]) throws -> Int {
+    static func match(_ base64: String, places wanted: [String]) throws -> [String: Any] {
         let image = try picture(base64), tint = Store.shared.dict("tint"), before = tint["painted"] as? [String] ?? [], own = (tint["own"] as? [String] ?? []).filter { FileManager.default.fileExists(atPath: $0) }
-        let now = Set(try list(wanted) + own)
+        // A place macOS keeps closed must not stop the others. What is colored there stays as it is.
+        var found: [String] = [], closed: [String] = [], problem = ""
+        for place in wanted {
+            do { found += try inside(place, painted: Set(before)) } catch { problem = error.localizedDescription; closed.append(home.appendingPathComponent(places[place] ?? "", isDirectory: true).path + "/") }
+        }
+        let now = Set(found + own)
         let done = now.filter { put(image, on: $0) }
-        let gone = before.filter { !now.contains($0) }
+        let left = before.filter { path in closed.contains { path.hasPrefix($0) } }, gone = before.filter { !now.contains($0) && !left.contains($0) }
         _ = clear(gone)
         // One that could not be given back is remembered, so it can still be undone later.
-        remember(painted: Array(done) + gone.filter(Icons.hasOwn), own: own)
+        remember(painted: Array(done) + left + gone.filter(Icons.hasOwn), own: own)
         if done.isEmpty, !now.isEmpty { throw Problem(text: "macOS did not allow changing those folders") }
-        return done.count
+        return ["count": done.count, "problem": problem]
     }
 
     private static func remember(painted: [String], own: [String]) {

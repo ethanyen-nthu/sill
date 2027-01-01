@@ -65,8 +65,8 @@ const Match = (() => {
   async function folderData(color, mark) { await folderBase(); const big = document.createElement('canvas'); big.width = big.height = 512; drawFolder(big, color, mark); return big.toDataURL().split(',')[1]; }
   /// All folders in the chosen places. Returns how many.
   async function folders(bg) {
-    const t = Sill.state.tint, color = folderColor(bg), n = await Sill.call('matchFolders', { data: await folderData(color, t.mark), places: t.places });
-    await Sill.patch({ tint: { ...Sill.state.tint, last: [color, t.mark, t.places].join() } }); return n || 0;
+    const t = Sill.state.tint, color = folderColor(bg), r = await Sill.call('matchFolders', { data: await folderData(color, t.mark), places: t.places });
+    await Sill.patch({ tint: { ...Sill.state.tint, last: [color, t.mark, t.places].join() } }); return { count: r?.count || 0, problem: r?.problem || '' };
   }
 
   /// Background, icons and folders in one go, with one way back for all three. `first` puts a new background up before the rest follows.
@@ -76,7 +76,7 @@ const Match = (() => {
     // The first time it is on. Someone who turned it off keeps it off.
     const keep = Sill.state.tint.match ?? true;
     await Sill.patch({ icons: { ...i, color: '', match: keep, tone: i.tone === 'own' ? 'dark' : i.tone }, tint: { ...Sill.state.tint, color: '', match: keep } });
-    const a = await icons(bg); let n = 0, problem = a.refused ? 'permission' : ''; try { n = await folders(bg); } catch (e) { problem ||= e.message; }
+    const a = await icons(bg); let n = 0, problem = a.refused ? 'permission' : ''; try { const f = await folders(bg); n = f.count; problem ||= f.problem; } catch (e) { problem ||= e.message; }
     return { icons: a.done, folders: n, problem };
   }
   async function undo() {

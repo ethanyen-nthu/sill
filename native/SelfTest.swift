@@ -90,12 +90,13 @@ enum SelfTest {
         try? files.setAttributes([.modificationDate: old], ofItemAtPath: place.path + "/Plain")
         Folders.home = base
         let data = Pictures.encode(icon, width: 256, height: 256, type: .png)?.base64EncodedString() ?? ""
-        let colored = (try? Folders.match(data, places: ["desktop"])) ?? -1
+        func count(_ places: [String]) -> Int { ((try? Folders.match(data, places: places)) ?? [:])["count"] as? Int ?? -1 }
+        let colored = count(["desktop"])
         func own(_ name: String) -> Bool { Icons.hasOwn(place.path + "/" + name) }
         check("colors the right folders", colored == 1 && own("Plain") && !own("Project") && !own("Tool.app") && own("Own"), colored)
         let date = (try? files.attributesOfItem(atPath: place.path + "/Plain"))?[.modificationDate] as? Date
         check("a colored folder keeps its date", abs((date ?? Date()).timeIntervalSince(old)) < 2, "\(date ?? Date())")
-        check("coloring again changes nothing else", (try? Folders.match(data, places: ["desktop"])) == 1 && (Store.shared.dict("tint")["painted"] as? [String])?.count == 1)
+        check("coloring again changes nothing else", count(["desktop"]) == 1 && count(["documents", "desktop"]) == 1 && (Store.shared.dict("tint")["painted"] as? [String])?.count == 1)
         check("gives folders their icon back", Folders.clearAll() == 1 && !own("Plain") && own("Own") && (Store.shared.dict("tint")["painted"] as? [String])?.isEmpty == true)
         Folders.home = homeWas
 
