@@ -22,7 +22,7 @@ const Island = (() => {
     hideOthers: { name: 'Hide Apps', icon: 'layers', cmd: 'hideOthers' }, showAll: { name: 'Show Apps', icon: 'eye', cmd: 'showAll' },
     gadgets: { name: 'Gadgets', on: () => !Sill.state.gadgetsHidden, patch: () => ({ gadgetsHidden: !Sill.state.gadgetsHidden }) },
     mode: { name: () => Sill.state.mode === 'free' ? 'Free Time' : 'Work', on: () => Sill.state.auto === 'modes' && Sill.state.mode === 'work', cmd: 'switchMode', stay: true },
-    match: { name: 'Match All', cmd: 'studio', args: () => ({ job: 'everything' }) }, newbg: { name: 'New Look', cmd: 'studio', args: () => ({ job: 'fresh' }) },
+    match: { name: 'Match All', cmd: 'studio', args: () => ({ job: 'everything' }) }, newbg: { name: 'Shuffle', cmd: 'studio', args: () => ({ job: 'fresh' }) },
     panel: { name: 'Side Panel', cmd: 'sidePanel' }, mirror: { name: 'Mirror', cmd: 'mirror' },
   };
   // Tiles that only appear when the island belongs to one app.

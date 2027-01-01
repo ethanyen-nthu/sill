@@ -10,8 +10,10 @@
 - **Backgrounds.** Snowy peaks, clouds, rain on glass, dunes, sea, silk, canyon and contours, drawn for your screen's exact size. Recolor them, take the colors from one of your pictures, or make a new variation. Your own photos work too.
 - **Gadgets.** Clock, calendar, weather, next events, music, photo, world clock, countdown, to-do, habits, notes, timer, Mac stats and calming sounds, in real Mac glass on your desktop. They line up as you drag them.
 - **App icons that match.** Give your apps the color of your background: every app with macOS's own tint (macOS 26 and later), or only the ones you tick. It can follow your background by itself, and the old icons come back with one click.
-- **Folder colors.** Tint any folder and add a letter or emoji.
-- **Day and night.** Two looks that swap at the times you choose.
+- **Match everything.** One button gives your background, app icons and folders the same color, and one Undo takes all three back. They can keep following by themselves.
+- **Folder colors.** Color every folder on the desktop, in Documents and in Downloads at once, or only the ones you choose, with a letter or emoji if you like. Code projects and folders with an icon of their own are left alone.
+- **Work and free time, day and night.** Two looks that swap at the times you choose, or with one click.
+- **Backgrounds in one place.** Keep the ones you like, show them in turn, or get a new variation every hour or day. Only one thing ever changes your background, and a picture you choose in System Settings is left alone.
 - **Island.** Move the pointer into the camera notch and your own control center opens: search, apps, a calculator, music, volume, timers, notes, a shelf for files and more. Show everything, a panel for one job, or a single app. Without a notch, it opens at the top edge.
 - **Apps.** Every app gets its own page. Turn any command from its menus into a button in the island, choose a glow for when it has something new, and pick what the island shows while you use it.
 - **Claude.** While the notch is closed, it shows when Claude is working, with your 5-hour limit, and glows green when it is done and orange when it needs you, over full-screen apps too. It follows every chat in the Claude app's sidebar, and Claude Code if you connect it: read the exact command it wants to run, then allow or deny it right there. The 5-hour and weekly limits come from Claude Code itself, which uses none of them.
@@ -25,8 +27,8 @@
 - **Background apps.** See what is open, then hide or quit it. Apps you have not used for a while can hide themselves.
 - **Commands.** Type `dark mode`, `timer 10`, `todo buy milk`, `left half` or the name of a look, and press Return.
 - **Workspaces.** Save where your windows sit, then bring the whole arrangement back, opening apps that are closed.
-- **Window snapping.** <kbd>⌃⌥</kbd> with the arrow keys for halves, and more for quarters and thirds. Press a half again for a third, put a window back, or arrange them all.
-- **Files in order.** Sort loose files on the desktop or in Downloads into folders, by kind or by month, and only old ones if you like. Undo puts every file back. Or hide everything at once for a call or a screenshot.
+- **Window snapping.** <kbd>⌃⌥</kbd> with the arrow keys for halves, and, if you turn them on, letters for quarters and thirds. Press a half again for a third, put a window back, or arrange them all.
+- **Files in order.** Sort loose files on the desktop or in Downloads into folders, by kind or by month, and only old ones if you like. It can also tidy by itself once a week, and leaves new files alone. Undo puts every file back. Or hide everything at once for a call or a screenshot.
 - **Apps in order.** Arrange the Dock by color, kind or name, and keep groups of apps as folders in the island. Sill can make the groups for you.
 - **Your own shortcuts.** Click any shortcut in Sill to change it.
 - **Dock and Finder.** Position, size, hiding, desktop files, and where screenshots go.
@@ -105,7 +107,7 @@ The easiest way to help is to [share a look](CONTRIBUTING.md#share-a-look-no-cod
 
 ## Remove it
 
-Choose **Restore Mac**, quit Sill from its menu bar icon, then delete the app and `~/Library/Application Support/Sill`. Folder colors go back with **Folder Colors > Restore Original Icons…**.
+Choose **Restore Mac**, quit Sill from its menu bar icon, then delete the app and `~/Library/Application Support/Sill`. Restore Mac also gives folders their own icons back.
 
 ## Limits
 
