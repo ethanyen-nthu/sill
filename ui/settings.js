@@ -524,7 +524,7 @@
         <h2>Sill</h2>${group(toggle('login', 'Open at Login', m.loginItem), `<div class="row"><span>Version ${esc(Sill.version)}${update ? `<small>${esc(update)}</small>` : ''}</span><button class="plain" data-update>${fresh ? 'Download…' : 'Check for Updates'}</button></div>`)}`;
     },
     restore() {
-      return `<h1>Restore Mac</h1><p class="lead">Returns the Dock, Finder, colors and background to how they were before Sill, and hides the gadgets. Notes, to-dos and saved looks stay.</p>${action('data-restore', Sill.mac.canRestore ? 'Restore Mac' : 'Nothing to Restore', !Sill.mac.canRestore)}`;
+      return `<h1>Restore Mac</h1><p class="lead">Returns the Dock, Finder, colors, app icons and background to how they were before Sill, and hides the gadgets. Notes, to-dos and saved looks stay.</p>${action('data-restore', Sill.mac.canRestore ? 'Restore Mac' : 'Nothing to Restore', !Sill.mac.canRestore)}`;
     },
   };
   function controls() {
