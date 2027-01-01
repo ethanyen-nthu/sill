@@ -39,6 +39,7 @@ enum Mirror {
         view.layer = layer
         view.wantsLayer = true
         window.contentView = view
+        window.above = true
         window.level = .statusBar
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         let middle = Island.notch(of: screen)?.midX ?? screen.frame.midX

@@ -29,6 +29,7 @@ final class Island: NSObject, NSWindowDelegate {
     override init() {
         super.init()
         // One step above full-screen lyrics and other notch apps, so an open island is never under them.
+        window.above = true
         window.level = Island.high
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         window.contentView = host.holder
@@ -38,6 +39,7 @@ final class Island: NSObject, NSWindowDelegate {
         host.view.dragging = { [weak self] on in
             self?.hold("drag", on)
             self?.window.level = on ? Island.low : Island.high
+            if let window = self?.window { if on { Above.lower(window) } else { Above.lift(window) } }
             // Dropping it elsewhere may have moved it, and then it is no longer here.
             if !on { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.forgetMoved() } }
         }
@@ -196,12 +198,14 @@ final class Island: NSObject, NSWindowDelegate {
         holds = byKey ? ["key"] : []
         window.ignoresMouseEvents = false
         window.level = forFiles ? Island.low : Island.high
+        window.above = !forFiles
         place(NSSize(width: width, height: height))
         window.alphaValue = 1
         if byKey {
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(host.view)
         } else { window.orderFrontRegardless() }
+        ClaudeUsage.refresh(after: 60)
         host.send("badges", Badges.latest)
         under = covered
         host.send("island", shape.merging(["mode": "open", "focus": byKey, "covered": under, "front": front, "frontName": Tiler.lastApp?.localizedName ?? ""]) { $1 })
@@ -219,6 +223,7 @@ final class Island: NSObject, NSWindowDelegate {
         guard mode != .away else { return }
         let before = mode
         mode = .away
+        window.above = true
         Pointer.hurry("island", false)
         folding = true
         round += 1

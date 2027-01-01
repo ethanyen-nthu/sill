@@ -4,6 +4,10 @@ import AppKit
 /// A borderless window that may still take typing, for notes and search.
 final class QuietPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    /// Shown over full-screen apps too. macOS forgets this each time a window is put away.
+    var above = false
+    override func orderFrontRegardless() { super.orderFrontRegardless(); if above { Above.lift(self) } }
+    override func makeKeyAndOrderFront(_ sender: Any?) { super.makeKeyAndOrderFront(sender); if above { Above.lift(self) } }
 
     init(size: NSSize) {
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
@@ -206,6 +210,7 @@ final class SidePanel: NSObject, NSWindowDelegate {
 
     override init() {
         super.init()
+        window.above = true
         window.level = .statusBar
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         window.contentView = host.holder

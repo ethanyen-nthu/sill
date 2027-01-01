@@ -113,6 +113,15 @@ enum ClaudeFiles {
     // MARK: Limits
 
     /// Finds the 5-hour and weekly numbers in whatever shape a status line or a mod saved them.
+    /// A time as either seconds, milliseconds or words.
+    nonisolated static func moment(_ value: Any?) -> Double? {
+        if let at = (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap({ Double($0) }) { return at > 1e11 ? at / 1000 : at }
+        guard let text = value as? String else { return nil }
+        // Some clocks write more digits after the point than macOS reads.
+        let short = text.replacingOccurrences(of: #"(\.\d{3})\d+"#, with: "$1", options: .regularExpression)
+        return (clock.date(from: short) ?? ISO8601DateFormatter().date(from: short))?.timeIntervalSince1970
+    }
+
     nonisolated static func limits(in value: Any, depth: Int = 0) -> [String: [String: Double]]? {
         guard depth < 6 else { return nil }
         if let list = value as? [Any] { return list.lazy.compactMap { limits(in: $0, depth: depth + 1) }.first }
@@ -127,8 +136,7 @@ enum ClaudeFiles {
                 if ["usedpercentage", "usedpercent", "percent", "percentage", "pct", "usedpct"].contains(key) { used = number(value) }
                 if key == "utilization", let part = number(value) { used = part <= 1 ? (part * 1000).rounded() / 10 : part }
                 if key.hasPrefix("reset") {
-                    if let at = number(value) { ends = at > 1e11 ? at / 1000 : at }
-                    else if let text = value as? String { ends = (clock.date(from: text) ?? ISO8601DateFormatter().date(from: text))?.timeIntervalSince1970 }
+                    ends = moment(value)
                 }
             }
             guard let used, used >= 0, used <= 1000 else { return nil }

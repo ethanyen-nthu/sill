@@ -169,6 +169,7 @@ enum Claude {
     }
 
     static func sync() {
+        ClaudeUsage.sync(connected || ClaudeApp.wanted)
         timer?.invalidate()
         timer = nil
         inbox?.stop()
@@ -414,6 +415,13 @@ enum Claude {
         return nil
     }
 
+    /// Limits that Claude Code has just handed over.
+    static func limits(_ numbers: [String: [String: Double]]) {
+        usage = numbers
+        usageAt = Date()
+        tell()
+    }
+
     // MARK: Showing it
 
     private static func color(_ key: String, _ standard: String) -> String? {
@@ -465,6 +473,7 @@ enum Claude {
         light()
         announce(session)
         tell()
+        if state == "done" { ClaudeUsage.refresh() }
     }
 
     /// A chat that is no longer watched.
@@ -488,7 +497,7 @@ enum Claude {
             .sorted { ($0["since"] as? Double ?? 0) > ($1["since"] as? Double ?? 0) },
          "asks": permits.sorted { $0.value.since < $1.value.since }.map { id, p in ["id": id, "session": p.session, "project": p.project, "tool": p.tool, "detail": p.detail, "whole": p.whole] as [String: Any] },
          "appStatus": ClaudeApp.status, "heard": heardAt == .distantPast ? 0 : heardAt.timeIntervalSince1970 * 1000, "byHook": byHook,
-         "usage": usage, "usageAt": usageAt == .distantPast ? 0 : usageAt.timeIntervalSince1970 * 1000, "path": place?.path ?? "", "usageFile": (usageFile.path as NSString).abbreviatingWithTildeInPath]
+         "usage": usage, "usageProblem": ClaudeUsage.problem, "usageAt": usageAt == .distantPast ? 0 : usageAt.timeIntervalSince1970 * 1000, "path": place?.path ?? "", "usageFile": (usageFile.path as NSString).abbreviatingWithTildeInPath]
     }
 
     static func tell() { App.shared.broadcast("claude", snapshot()) }

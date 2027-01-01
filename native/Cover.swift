@@ -13,6 +13,7 @@ final class Cover {
         guard !showing else { return }
         for screen in NSScreen.screens {
             let window = QuietPanel(size: screen.frame.size)
+            window.above = true
             window.level = .screenSaver
             window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
             window.backgroundColor = .black
