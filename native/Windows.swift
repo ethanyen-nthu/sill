@@ -184,6 +184,8 @@ enum Hotkeys {
         ("fill", kVK_Return), ("center", kVK_ANSI_C), ("nextDisplay", kVK_ANSI_N), ("putBack", kVK_ANSI_Z), ("arrange", kVK_ANSI_A),
     ]
 
+    static let arrows: Set<String> = ["left", "right", "top", "bottom"]
+
     /// Shortcuts people chose themselves win. An empty choice turns one off.
     static func reload() {
         install()
@@ -210,7 +212,9 @@ enum Hotkeys {
         if state["windowKeys"] as? Bool ?? true {
             var modifiers = controlKey | optionKey
             if state["windowModifier"] as? String == "ctrl-opt-cmd" { modifiers |= cmdKey }
-            for (zone, key) in tiles { bind(zone, key, modifiers) { Tiler.place(zone) } }
+            // The four arrows are enough to remember. The rest wait until someone asks for them, or sets one.
+            let all = state["windowLetters"] as? Bool ?? false
+            for (zone, key) in tiles { bind(zone, all || arrows.contains(zone) ? key : nil, modifiers) { Tiler.place(zone) } }
         }
         for (index, workspace) in (state["workspaces"] as? [[String: Any]] ?? []).enumerated() where index < 9 {
             bind("workspace-\(workspace["id"] as? String ?? "")", nil, 0) { try? Workspaces.restore(workspace["windows"] as? [[String: Any]] ?? []) }

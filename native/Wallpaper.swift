@@ -30,6 +30,7 @@ enum Wallpaper {
         MacSettings.rememberOriginals()
         let old = Store.shared.dict("backgroundFiles")
         Store.shared.patch(["backgroundFiles": files])
+        settled = false
         fade(to: files)
         // Other Spaces may still show the old picture until visited, so it is kept one round longer.
         clear(prefix: "background-", keeping: Set(files.values).union(old.values.compactMap { $0 as? String }))
@@ -86,7 +87,55 @@ enum Wallpaper {
         }
     }
 
+    // MARK: A picture chosen in System Settings
+
+    private static var settled = false
+    private static var strange = 0
+    private static var timer: Timer?
+
+    static func start() {
+        let timer = Timer(timeInterval: 10, repeats: true) { _ in MainActor.assumeIsolated { look() } }
+        timer.tolerance = 3
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    /// Someone who sets another picture in System Settings means it, so Sill lets go of the background instead of putting its own back.
+    /// That is certain only when Sill's picture was seen here first and nobody has gone to another Space since.
+    private static func look() {
+        let files = Store.shared.dict("backgroundFiles")
+        guard covers.isEmpty, let screen = NSScreen.screens.first, let path = files[screen.idString] as? String,
+              let now = NSWorkspace.shared.desktopImageURL(for: screen)?.path else { strange = 0; return }
+        switch theirs(now: now, mine: path, settled: settled, strange: strange) {
+        case .mine: settled = true; strange = 0
+        case .wait: strange += 1
+        case .unsure: strange = 0
+        case .theirs:
+            settled = false
+            strange = 0
+            Store.shared.patch(["backgroundFiles": NSNull()])
+            Backdrop.hand(to: "me")
+            App.shared.change(["background": NSNull()])
+            App.shared.broadcast("letgo", [:] as [String: Any])
+        }
+    }
+    enum Whose { case mine, wait, unsure, theirs }
+    static func theirs(now: String, mine: String, settled: Bool, strange: Int) -> Whose {
+        if now == mine { return .mine }
+        guard settled, !now.contains("/Sill/Backgrounds/") else { return .unsure }
+        return strange >= 1 ? .theirs : .wait
+    }
+
+    /// A display that was just connected has no picture of its size yet.
+    static func screensChanged() {
+        spaceChanged()
+        let files = Store.shared.dict("backgroundFiles")
+        if !files.isEmpty, NSScreen.screens.contains(where: { files[$0.idString] == nil }) { Studio.again() }
+    }
+
     static func spaceChanged() {
+        settled = false
+        strange = 0
         if Store.shared.state["everySpace"] as? Bool ?? true { apply() }
     }
 
@@ -102,7 +151,28 @@ enum Wallpaper {
 
     private static var photo: URL { Store.shared.folder.appendingPathComponent("photo.jpg") }
 
-    static func pickPhoto() -> Bool { pick("Choose a picture for your background", to: photo, largest: 5120) }
+    private static var photos: URL { Store.shared.folder.appendingPathComponent("photos", isDirectory: true) }
+
+    /// Every picture keeps a file of its own, so a saved look never loses the one it was made with.
+    private static func file(_ id: String?) -> URL {
+        guard let id, !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return photo }
+        return photos.appendingPathComponent(id + ".jpg")
+    }
+
+    static func pickPhoto() -> [String: Any]? {
+        try? FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+        let id = "p" + String(Int(Date().timeIntervalSince1970 * 1000), radix: 36), place = file(id)
+        guard pick("Choose a picture for your background", to: place, largest: 5120), let data = read(place) else { return nil }
+        return ["id": id, "data": data]
+    }
+
+    /// Pictures that nothing uses any more. Only when Sill starts, so one that was just chosen is safe.
+    static func tidyPhotos() {
+        let used = jsonString(Store.shared.state)
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: photos.path)) ?? [] where name.hasSuffix(".jpg") && !used.contains("\"" + name.dropLast(4) + "\"") {
+            try? FileManager.default.removeItem(at: photos.appendingPathComponent(name))
+        }
+    }
 
     /// The picture in the Photo gadget.
     private static var frame: URL { Store.shared.folder.appendingPathComponent("frame.jpg") }
@@ -140,7 +210,14 @@ enum Wallpaper {
         return "data:image/jpeg;base64," + data.base64EncodedString()
     }
 
-    static func photoData() -> String? { read(photo) }
+    static func photoData(_ id: String? = nil) -> String? { read(file(id)) }
+
+    /// A small copy for a list.
+    static func photoThumb(_ id: String?) -> String? {
+        guard let image = NSImage(contentsOf: file(id)), image.size.width > 0, image.size.height > 0 else { return nil }
+        guard let data = Pictures.encode(image, width: 480, height: Int(480 * image.size.height / image.size.width), type: .jpeg) else { return nil }
+        return "data:image/jpeg;base64," + data.base64EncodedString()
+    }
 
     private static func read(_ file: URL) -> String? {
         guard let data = try? Data(contentsOf: file) else { return nil }

@@ -1,16 +1,21 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Studio</title></head><body>
-<script src="icons.js"></script><script src="scenes.js"></script><script src="backgrounds.js"></script><script src="looks.js"></script><script src="core.js"></script>
+<script src="icons.js"></script><script src="scenes.js"></script><script src="backgrounds.js"></script><script src="looks.js"></script><script src="core.js"></script><script src="paint.js"></script><script src="match.js"></script>
 <script>
-// Runs out of sight: draws one background or look, hands it to the app and is closed.
+// Runs out of sight: does one job for the app and is closed.
 (async () => {
   await Sill.start();
+  const S = Sill.state, [job, id] = window.SILL_ID.split(/:(.*)/s), say = (glyph, text) => Sill.call('studioSaid', { glyph, text });
   try {
-    if (window.SILL_ID.startsWith('look:')) {
-      const id = window.SILL_ID.slice(5);
-      if (Studio.looks()[id]?.background.kind === 'photo') await Backgrounds.setPhoto(await Sill.call('photo'));
-      await Studio.apply(id);
-    } else if (Sill.state.background) await Studio.setBackground({ ...Sill.state.background, seed: 1 + Math.floor(Math.random() * 1e6) });
-  } finally { Sill.call('studioDone'); }
+    if (job === 'look') await Studio.apply(id);
+    else if (job === 'again' && S.background) await Sill.call('setBackground', { images: (await Studio.ready(S.background), Studio.images(S.background)) });
+    else if (job === 'rotate' || (job === 'fresh' && S.background?.kind === 'photo')) {
+      const all = S.saved, now = JSON.stringify(S.background), at = all.findIndex(b => JSON.stringify(b.background) === now), next = all[(at + 1) % all.length];
+      if (next && JSON.stringify(next.background) !== now) await Studio.setBackground(next.background); else if (job === 'fresh') say('image', 'Save more backgrounds to switch between them');
+    } else if (job === 'fresh' && S.background) await Studio.setBackground({ ...S.background, seed: 1 + Math.floor(Math.random() * 1e6) });
+    if (!S.background) { if (job === 'everything' || job === 'fresh') say('looks', 'Choose a background in Sill first'); return; }
+    await Studio.ready(S.background);
+    if (job === 'everything') { const r = await Match.everything(S.background); say('looks', r.problem === 'permission' ? 'Icons need your permission. See App Icons in Sill' : r.problem || 'Background, icons and folders match'); } else if (job !== 'again') await Match.follow(S.background);
+  } catch (e) { say('looks', e.message); } finally { Sill.call('studioDone'); }
 })();
 </script></body></html>

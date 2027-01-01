@@ -57,7 +57,30 @@ enum Studio {
         freshen()
     }
 
-    static func apply(look id: String) { run("look:" + id) }
+    static func apply(look id: String) { Backdrop.hand(to: Backdrop.owner == "fresh" ? "fresh" : "me"); add("look:" + id) }
+    /// Another display, or a background that has to be drawn again.
+    static func again() { add("again") }
+    /// Icons and folders take the color of a background that changed by itself.
+    static func follow() {
+        let state = Store.shared.state
+        guard (state["icons"] as? [String: Any])?["match"] as? Bool ?? false || (state["tint"] as? [String: Any])?["match"] as? Bool ?? false else { return }
+        add("match")
+    }
+
+    /// "fresh" draws another variation now, "everything" matches icons and folders too.
+    static func once(_ job: String) { if ["fresh", "rotate", "everything"].contains(job) { add(job) } }
+
+    /// One job at a time, in the order they came.
+    private static var jobs: [String] = []
+    private static func add(_ job: String) {
+        guard SelfTest.folder == nil || SelfTest.real else { return }
+        if !jobs.contains(job) { jobs.append(job) }
+        next()
+    }
+    private static func next() {
+        guard host == nil, !jobs.isEmpty else { return }
+        run(jobs.removeFirst())
+    }
 
     static func isDue(every: String, last: Date, now: Date) -> Bool {
         switch every {
@@ -69,19 +92,21 @@ enum Studio {
 
     private static func freshen() {
         let state = Store.shared.state
-        guard let every = state["fresh"] as? String, let background = state["background"] as? [String: Any],
-              background["kind"] as? String != "photo", host == nil else { return }
+        let owner = Backdrop.owner
+        guard owner == "fresh" || owner == "rotate", host == nil else { return }
+        let every = ["hour", "day"].contains(state["fresh"] as? String ?? "") ? state["fresh"] as? String ?? "day" : "day"
+        // A picture has no variations.
+        if owner == "fresh" { guard let background = state["background"] as? [String: Any], background["kind"] as? String != "photo" else { return } }
         guard let last = (state["freshened"] as? NSNumber)?.doubleValue else {
             Store.shared.patch(["freshened": Date().timeIntervalSince1970])
             return
         }
         guard isDue(every: every, last: Date(timeIntervalSince1970: last), now: Date()) else { return }
         Store.shared.patch(["freshened": Date().timeIntervalSince1970])
-        run("fresh")
+        add(owner)
     }
 
     private static func run(_ job: String) {
-        done()
         let host = WebHost(page: "studio.html", id: job, clear: true)
         // A page only gets the graphics chip while its window is on screen, so it has one that cannot be seen.
         let window = QuietPanel(size: NSSize(width: 40, height: 40))
@@ -100,5 +125,6 @@ enum Studio {
         host?.close()
         host = nil
         window = nil
+        next()
     }
 }

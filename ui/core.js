@@ -20,7 +20,8 @@ const Sill = (() => {
     on(event, run) { (listeners[event] ||= []).push(run); },
     emit(event, value) { for (const run of listeners[event] || []) try { run(value); } catch (e) { reportError(e); } },
     receive(event, value) {
-      if (event === 'state') Object.assign(api.state, value);
+      // A setting that was taken away goes back to how it starts.
+      if (event === 'state') { for (const k in value) if (value[k] === null && DEFAULTS[k] != null) value[k] = copy(DEFAULTS[k]); Object.assign(api.state, value); }
       if (event === 'mac') api.mac = value;
       if (event === 'screens') api.screens = value;
       if (event === 'claude') api.claude = value;
@@ -38,6 +39,7 @@ const Sill = (() => {
       api.state = { ...copy(DEFAULTS), ...first.state };
       // Settings saved by an older version may miss newer parts, so each group is filled in from the defaults.
       for (const [key, value] of Object.entries(DEFAULTS)) if (value && typeof value === 'object' && !Array.isArray(value)) api.state[key] = { ...copy(value), ...api.state[key] };
+      api.state.island.live = { ...DEFAULTS.island.live, ...api.state.island.live };
       api.screens = first.screens; api.mac = first.mac; api.dock = first.dock || []; api.shared = first.looks || []; api.wanted = first.wanted || null; api.version = first.version || ''; api.lyricBar = first.lyricBar || ''; api.shortcuts = []; api.claude = first.claude || { sessions: [], usage: {} };
       if (first.state.island?.on == null) api.state.island.on = api.screens.some(s => s.notch);
       if (!api.state.island.items) api.state.island.items = firstTiles(api);
@@ -67,13 +69,16 @@ const DEFAULTS = {
   keys: {}, workspaces: [], clipboard: false, seen: '', fresh: 'off', filesAsked: false,
   focus: { hide: true, dim: true, clean: false, level: 0.45, idle: 0, keep: [] },
   habits: [{ name: 'Read', days: [] }, { name: 'Exercise', days: [] }], breaks: { on: false, every: 30, length: 30, wait: true }, standBy: { after: 0 }, shelf: [],
-  island: { on: false, wait: 'quick', alerts: { badges: true, power: true, events: true, music: false }, items: null, show: 'all', search: true, panel: 'music', panels: {}, app: null, keys: true, beside: true }, makeRoom: true,
+  island: { on: false, wait: 'quick', alerts: { badges: true, power: true, events: true, music: false }, items: null, show: 'all', search: true, panel: 'music', panels: {}, app: null, keys: true, beside: true, tabs: true, live: { timer: true, event: true, focus: true } }, makeRoom: true,
   apps: {}, claude: { on: false, line: false, doneGlow: true, askGlow: true, doneColor: '#30d158', askColor: '#ff9f0a', stay: 'seen', words: true, answer: true, chats: false, sound: '', beside: true },
   icons: { scope: 'all', tone: 'dark', color: '', match: false, painted: [] }, groups: [], dockBefore: null,
+  tint: { color: '', mark: '', match: null, places: ['desktop', 'documents', 'downloads'], own: [], painted: [] },
+  auto: 'me', mode: null, saved: [], modes: { work: 'graphite', free: 'sea', timed: true, from: '09:00', to: '18:00', days: [1, 2, 3, 4, 5], gadgets: false },
+  weekly: { on: false, place: 'downloads', by: 'kind', days: 7, day: 0, hour: 18 }, tidyNews: null,
   swatches: [], engine: 'google', links: [{ name: 'YouTube', url: 'https://www.youtube.com/results?search_query=%s' }, { name: 'Wikipedia', url: 'https://en.wikipedia.org/w/index.php?search=%s' }, { name: 'GitHub', url: 'https://github.com/search?q=%s' }],
   notes: '', todos: [], pins: [], folders: [], myLooks: [],
   everySpace: true, gadgetsHidden: false, panelSide: 'right', panelEdge: true, panelKey: true,
-  windowKeys: true, windowModifier: 'ctrl-opt', windowGap: 10,
+  windowKeys: true, windowLetters: false, windowModifier: 'ctrl-opt', windowGap: 10,
 };
 
 // Accent numbers are macOS's own: -1 graphite, 0 red, 1 orange, 2 yellow, 3 green, 4 blue, 5 purple, 6 pink, 99 multicolor.
@@ -150,8 +155,10 @@ const Studio = {
       return { screen: s.id, data };
     });
   },
+  // The whole picture, not the small copy used in lists.
+  async ready(bg) { if (bg.kind === 'photo' && !Backgrounds.hasPhoto(bg.photo)) await Backgrounds.setPhoto(await Sill.call('photo', { id: bg.photo || '' }), false, bg.photo); },
   async setBackground(bg) {
-    await Sill.call('setBackground', { images: Studio.images(bg) });
+    await Studio.ready(bg); await Sill.call('setBackground', { images: Studio.images(bg) });
     if (JSON.stringify(Sill.state.background) !== JSON.stringify(bg)) await Sill.patch({ background: copy(bg) });
   },
   async apply(id, include = { background: true, layout: true, mac: true }) {
@@ -185,7 +192,7 @@ const Keys = (() => {
   function label(action, state) {
     if (action in state.keys) return state.keys[action]?.label || '';
     if (action === 'panel') return '⌥ Space';
-    return ZONES[action] ? (state.windowModifier === 'ctrl-opt-cmd' ? '⌃⌥⌘' : '⌃⌥') + ZONES[action][5] : '';
+    return ZONES[action] && state.windowKeys && (state.windowLetters || ['left', 'right', 'top', 'bottom'].includes(action)) ? (state.windowModifier === 'ctrl-opt-cmd' ? '⌃⌥⌘' : '⌃⌥') + ZONES[action][5] : '';
   }
   return { read, label };
 })();

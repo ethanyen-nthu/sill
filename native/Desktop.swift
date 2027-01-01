@@ -105,6 +105,50 @@ enum Tidy {
         return back
     }
 
+    // MARK: Every week, by itself
+
+    private static var timer: Timer?
+
+    static func start() {
+        let timer = Timer(timeInterval: 300, repeats: true) { _ in MainActor.assumeIsolated { weekly() } }
+        timer.tolerance = 60
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+        DispatchQueue.main.asyncAfter(deadline: .now() + 40) { weekly() }
+    }
+
+    /// The last time the chosen day and hour came by. A Mac that was asleep then catches up when it wakes.
+    static func isDue(day: Int, hour: Int, last: Date, now: Date) -> Bool {
+        var wanted = DateComponents()
+        wanted.weekday = day + 1
+        wanted.hour = hour
+        wanted.minute = 0
+        guard let latest = Calendar.current.nextDate(after: now, matching: wanted, matchingPolicy: .nextTime, direction: .backward) else { return false }
+        return last < latest
+    }
+
+    private static func weekly() {
+        let plan = Store.shared.dict("weekly")
+        guard plan["on"] as? Bool ?? false, SelfTest.folder == nil else { return }
+        guard let last = (Store.shared.state["tidiedAt"] as? NSNumber)?.doubleValue else { Store.shared.patch(["tidiedAt": Date().timeIntervalSince1970]); return }
+        guard isDue(day: (plan["day"] as? NSNumber)?.intValue ?? 0, hour: (plan["hour"] as? NSNumber)?.intValue ?? 18, last: Date(timeIntervalSince1970: last), now: Date()) else { return }
+        Store.shared.patch(["tidiedAt": Date().timeIntervalSince1970])
+        weeklyNow()
+    }
+
+    /// Files whose kind is not known stay, and so does everything newer than the chosen age.
+    static func weeklyNow() {
+        let plan = Store.shared.dict("weekly"), way = Way(plan.merging(["days": plan["days"] ?? 7]) { $1 })
+        var text = ""
+        do {
+            let counts = try Tidy.plan(way)["counts"] as? [String: Int] ?? [:], kinds = Set(counts.keys).subtracting(["Other"])
+            let moved = try run(kinds, way), where_ = way.place == "downloads" ? "Downloads" : "Your desktop"
+            text = moved == 0 ? "" : "\(where_) is tidy, \(moved) \(moved == 1 ? "file" : "files") sorted"
+            App.shared.change(["tidyNews": ["at": Date().timeIntervalSince1970 * 1000, "count": moved, "place": way.place] as [String: Any]])
+        } catch { text = "Sill may not open that folder. See Organize" }
+        if !text.isEmpty { App.shared.island?.notice("files", text) }
+    }
+
     /// Never replaces a file: a taken name gets a number.
     private static func free(_ url: URL) -> URL {
         var place = url

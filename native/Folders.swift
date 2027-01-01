@@ -10,22 +10,95 @@ enum Folders {
         return "data:image/png;base64," + data.base64EncodedString()
     }
 
-    static func paint(_ base64: String) throws -> Int {
-        guard let data = Data(base64Encoded: base64), let image = NSImage(data: data) else { throw Problem(text: "No icon was made") }
-        return try apply(image, message: "Choose the folders to recolor")
+    /// The self-test works on a folder of its own.
+    static var home = FileManager.default.homeDirectoryForCurrentUser
+    static let places = ["desktop": "Desktop", "documents": "Documents", "downloads": "Downloads"]
+
+    /// The folders right inside one of those places. Code projects are left out, because an icon is a small file that would show up as a change
+    /// there, and so are folders that already have an icon someone else gave them.
+    static func inside(_ place: String, painted: Set<String>) throws -> [String] {
+        guard let name = places[place] else { return [] }
+        let folder = home.appendingPathComponent(name, isDirectory: true), keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isVolumeKey, .isWritableKey]
+        guard let all = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
+            throw Problem(text: "macOS did not let Sill see \(name). Allow it under Files & Folders in Privacy & Security.")
+        }
+        return all.filter { url in
+            guard let facts = try? url.resourceValues(forKeys: Set(keys)), facts.isDirectory == true, facts.isPackage != true, facts.isSymbolicLink != true, facts.isVolume != true, facts.isWritable != false else { return false }
+            if FileManager.default.fileExists(atPath: url.appendingPathComponent(".git").path) { return false }
+            return painted.contains(url.path) || !Icons.hasOwn(url.path)
+        }.map { $0.path }.sorted()
     }
 
-    static func reset() throws -> Int { try apply(nil, message: "Choose folders to give back their original icon") }
+    /// An icon is a file inside the folder, so macOS would call the folder changed today. It keeps its date, and lists sorted by date stay as they are.
+    private static func put(_ image: NSImage?, on path: String) -> Bool {
+        let date = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate]
+        guard NSWorkspace.shared.setIcon(image, forFile: path, options: []) else { return false }
+        if let date { try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: path) }
+        return true
+    }
 
-    private static func apply(_ image: NSImage?, message: String) throws -> Int {
+    static func count(_ wanted: [String]) throws -> Int { try list(wanted).count }
+    private static func list(_ wanted: [String]) throws -> [String] {
+        let tint = Store.shared.dict("tint"), painted = Set(tint["painted"] as? [String] ?? [])
+        return try wanted.flatMap { try inside($0, painted: painted) }
+    }
+
+    private static func picture(_ base64: String) throws -> NSImage {
+        guard let data = Data(base64Encoded: base64), let image = NSImage(data: data) else { throw Problem(text: "No icon was made") }
+        return image
+    }
+
+    /// Colors every folder in the chosen places, and the ones picked by hand. Folders no longer among them get their own icon back.
+    static func match(_ base64: String, places wanted: [String]) throws -> Int {
+        let image = try picture(base64), tint = Store.shared.dict("tint"), before = tint["painted"] as? [String] ?? [], own = (tint["own"] as? [String] ?? []).filter { FileManager.default.fileExists(atPath: $0) }
+        let now = Set(try list(wanted) + own)
+        let done = now.filter { put(image, on: $0) }
+        let gone = before.filter { !now.contains($0) }
+        _ = clear(gone)
+        // One that could not be given back is remembered, so it can still be undone later.
+        remember(painted: Array(done) + gone.filter(Icons.hasOwn), own: own)
+        if done.isEmpty, !now.isEmpty { throw Problem(text: "macOS did not allow changing those folders") }
+        return done.count
+    }
+
+    private static func remember(painted: [String], own: [String]) {
+        App.shared.change(["tint": Store.shared.dict("tint").merging(["painted": painted.sorted(), "own": own]) { $1 }])
+    }
+
+    static func clear(_ paths: [String]) -> Int {
+        paths.filter { FileManager.default.fileExists(atPath: $0) && Icons.hasOwn($0) && put(nil, on: $0) }.count
+    }
+
+    /// Every folder Sill has colored.
+    static func clearAll() -> Int {
+        let painted = Store.shared.dict("tint")["painted"] as? [String] ?? [], done = clear(painted)
+        if !painted.isEmpty { remember(painted: painted.filter { Icons.hasOwn($0) }, own: []) }
+        return done
+    }
+
+    /// Folders someone picks by hand keep their color until it is taken off.
+    static func paint(_ base64: String) throws -> Int {
+        let image = try picture(base64), done = try apply(image, message: "Choose the folders to recolor"), tint = Store.shared.dict("tint")
+        guard !done.isEmpty else { return 0 }
+        remember(painted: Array(Set(tint["painted"] as? [String] ?? []).union(done)), own: Array(Set(tint["own"] as? [String] ?? []).union(done)))
+        return done.count
+    }
+
+    static func reset() throws -> Int {
+        let done = Set(try apply(nil, message: "Choose folders to give back their original icon")), tint = Store.shared.dict("tint")
+        if !done.isEmpty { remember(painted: (tint["painted"] as? [String] ?? []).filter { !done.contains($0) }, own: (tint["own"] as? [String] ?? []).filter { !done.contains($0) }) }
+        return done.count
+    }
+
+    private static func apply(_ image: NSImage?, message: String) throws -> [String] {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         panel.message = message
-        guard panel.runModal() == .OK else { return 0 }
-        let done = panel.urls.filter { NSWorkspace.shared.setIcon(image, forFile: $0.path, options: []) }.count
-        if done == 0, !panel.urls.isEmpty { throw Problem(text: "macOS did not allow changing those folders") }
+        guard panel.runModal() == .OK else { return [] }
+        let done = panel.urls.map { $0.path }.filter { put(image, on: $0) }
+        if done.isEmpty, !panel.urls.isEmpty { throw Problem(text: "macOS did not allow changing those folders") }
         return done
     }
 }

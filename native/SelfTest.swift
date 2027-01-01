@@ -15,6 +15,8 @@ enum SelfTest {
     static let script = "window.SELFTEST=[];addEventListener('error',e=>SELFTEST.push(e.message));addEventListener('unhandledrejection',e=>SELFTEST.push(String(e.reason&&e.reason.message||e.reason)));"
         // Nothing animates in a window that cannot be seen, so movement is skipped for the pictures.
         + "Element.prototype.animate=()=>({cancel(){}});document.addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent='*,*::before,*::after{transition:none!important}';document.head.append(s)});"
+    /// Also changes the Mac for real and puts it back. Only for a Mac that nobody uses, such as GitHub's.
+    static let real = folder != nil && ProcessInfo.processInfo.environment["SILL_REAL"] == "1"
     private(set) static var drawn: [Int] = []
     private static var lines: [String] = []
 
@@ -31,6 +33,7 @@ enum SelfTest {
         Task { @MainActor in
             await native(folder)
             await pages(folder)
+            if real { await forReal(folder) }
             let failed = lines.filter { $0.hasPrefix("FAIL") }.count
             check("finished", true, "\(lines.count) checks, \(failed) failed")
             exit(failed == 0 ? 0 : 1)
@@ -77,6 +80,40 @@ enum SelfTest {
         check("sets a folder icon", NSWorkspace.shared.setIcon(icon, forFile: desk.path, options: []) && files.fileExists(atPath: desk.path + "/Icon\r"))
         check("takes it off again", NSWorkspace.shared.setIcon(nil, forFile: desk.path, options: []) && !files.fileExists(atPath: desk.path + "/Icon\r"))
 
+        // All folders in one place, but not projects, apps or folders with an icon of their own.
+        let homeWas = Folders.home, base = folder.appendingPathComponent("Home", isDirectory: true), place = base.appendingPathComponent("Desktop", isDirectory: true)
+        for name in ["Plain", "Own", "Project/.git", "Tool.app"] { try? files.createDirectory(at: place.appendingPathComponent(name), withIntermediateDirectories: true) }
+        try? "x".write(to: place.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        _ = NSWorkspace.shared.setIcon(icon, forFile: place.path + "/Own", options: [])
+        let old = Date(timeIntervalSince1970: 1_700_000_000)
+        try? files.setAttributes([.modificationDate: old], ofItemAtPath: place.path + "/Plain")
+        Folders.home = base
+        let data = Pictures.encode(icon, width: 256, height: 256, type: .png)?.base64EncodedString() ?? ""
+        let colored = (try? Folders.match(data, places: ["desktop"])) ?? -1
+        func own(_ name: String) -> Bool { Icons.hasOwn(place.path + "/" + name) }
+        check("colors the right folders", colored == 1 && own("Plain") && !own("Project") && !own("Tool.app") && own("Own"), colored)
+        let date = (try? files.attributesOfItem(atPath: place.path + "/Plain"))?[.modificationDate] as? Date
+        check("a colored folder keeps its date", abs((date ?? Date()).timeIntervalSince(old)) < 2, "\(date ?? Date())")
+        check("coloring again changes nothing else", (try? Folders.match(data, places: ["desktop"])) == 1 && (Store.shared.dict("tint")["painted"] as? [String])?.count == 1)
+        check("gives folders their icon back", Folders.clearAll() == 1 && !own("Plain") && own("Own") && (Store.shared.dict("tint")["painted"] as? [String])?.isEmpty == true)
+        Folders.home = homeWas
+
+        // Every week.
+        let calendar = Calendar.current, sunday = calendar.nextDate(after: Date(), matching: DateComponents(hour: 18, minute: 0, weekday: 1), matchingPolicy: .nextTime)!
+        func due(_ last: Double, _ now: Double) -> Bool { Tidy.isDue(day: 0, hour: 18, last: sunday.addingTimeInterval(last), now: sunday.addingTimeInterval(now)) }
+        check("tidies once a week", due(-90_000, 60) && !due(60, 7200) && !due(-3600 * 24 * 6, -60) && due(-3600 * 24 * 8, -60) && due(60, 3600 * 24 * 7 + 60))
+
+        // Work and free time, and day and night.
+        let week: [String: Any] = ["kind": "modes", "dayAt": 540, "nightAt": 1080, "days": [1, 2, 3, 4, 5].map { NSNumber(value: $0) }]
+        func slot(_ plan: [String: Any], _ minute: Int, _ day: Int) -> String { DayNight.slot(plan, minute: minute, weekday: day) ?? "-" }
+        check("knows when it is work", [slot(week, 600, 1), slot(week, 600, 0), slot(week, 539, 3), slot(week, 1080, 3)] == ["work", "free", "free", "free"])
+        let late = week.merging(["dayAt": 1320, "nightAt": 360]) { $1 }
+        check("a late shift belongs to the day it began", [slot(late, 1380, 5), slot(late, 60, 6), slot(late, 60, 1), slot(late, 700, 2)] == ["work", "work", "free", "free"])
+        check("still swaps day and night from before", [slot(["dayAt": 420, "nightAt": 1080], 500, 0), slot(["dayAt": 420, "nightAt": 1080], 1200, 0)] == ["day", "night"] && slot(["kind": "modes"], 5, 1) == "-")
+        check("only one thing changes the background", Backdrop.earlier(["schedule": ["dayAt": 1], "fresh": "day"]) == "daynight" && Backdrop.earlier(["fresh": "hour"]) == "fresh" && Backdrop.earlier(["fresh": "off"]) == "me")
+        check("lets go of a background chosen in System Settings", Wallpaper.theirs(now: "/a.jpg", mine: "/x/Sill/Backgrounds/b.jpg", settled: true, strange: 1) == .theirs && Wallpaper.theirs(now: "/a.jpg", mine: "/b.jpg", settled: false, strange: 5) == .unsure && Wallpaper.theirs(now: "/b.jpg", mine: "/b.jpg", settled: false, strange: 0) == .mine)
+        check("what needs you comes first beside the camera", Island.pressing(["claude": "asking", "timer": "timer"]) == "asking" && Island.pressing(["claude": "working", "timer": "timer", "focus": "focus"]) == "timer" && Island.pressing(["claude": "working", "event": "event"]) == "working" && Island.pressing([:]) == nil)
+
         // Snapping: every layout must stay on the screen, and halves must meet with one gap.
         let area = CGRect(x: 0, y: 70, width: 1512, height: 880), top: CGFloat = 982
         let all = Tiler.zones.keys.compactMap { Tiler.part(for: $0, step: 0) } + (1...9).flatMap { Tiler.grid($0) }
@@ -87,7 +124,11 @@ enum SelfTest {
         check("repeating steps the size", Tiler.part(for: "left", step: 1)!.2 < 0.34 && Tiler.part(for: "right", step: 2)!.0 < 0.34)
 
         Hotkeys.reload()
-        check("registers shortcuts", Hotkeys.count == 17, Hotkeys.count)
+        check("registers shortcuts", Hotkeys.count == 5, Hotkeys.count)
+        Store.shared.patch(["windowLetters": true])
+        Hotkeys.reload()
+        check("registers the letters when asked to", Hotkeys.count == 17, Hotkeys.count)
+        Store.shared.patch(["windowLetters": NSNull()])
         Hotkeys.paused = true
         check("pauses shortcuts", Hotkeys.count == 0)
 
@@ -303,6 +344,48 @@ enum SelfTest {
         return host
     }
 
+    /// The whole way for real: a look, then background, icons and folders together, then one Undo.
+    private static func forReal(_ folder: URL) async {
+        let home = folder.appendingPathComponent("Home", isDirectory: true), plain = home.path + "/Desktop/Plain"
+        Folders.home = home
+        let main = open("index.html", "settings", NSSize(width: 1240, height: 780))
+        await wait(5)
+        func screenPicture() -> String { NSScreen.screens.first.flatMap { NSWorkspace.shared.desktopImageURL(for: $0)?.path } ?? "" }
+        func tell(_ script: String) async -> String {
+            _ = await ask(main, "window.TOLD='';(async()=>{\(script)})().then(v=>{window.TOLD='ok '+JSON.stringify(v??null)},e=>{window.TOLD='no '+e.message})")
+            for _ in 0..<80 { await wait(0.5); let told = await ask(main, "window.TOLD||''"); if !told.isEmpty { return told } }
+            return "no answer"
+        }
+        let was = (picture: screenPicture(), style: MacSettings.current()["iconStyle"] as? String ?? "")
+        let first = await tell("await Studio.apply('sea', { background: true, layout: false, mac: false })")
+        await wait(2)
+        let sea = screenPicture()
+        check("real: a look changes the background", first.hasPrefix("ok") && sea != was.picture, "\(first) \(sea)")
+        let matched = await tell("const bg = Studio.looks().canyon.background; return Match.everything(bg, () => Studio.setBackground(bg))")
+        await wait(3)
+        let canyon = screenPicture(), mac = MacSettings.current()
+        check("real: background, icons and folders match", matched.hasPrefix("ok") && canyon != sea && mac["iconStyle"] as? String == "TintedDark" && Icons.hasOwn(plain), "\(matched) \(mac["iconStyle"] ?? "") \(mac["iconTint"] ?? "")")
+        check("real: both follow from now on", Store.shared.dict("icons")["match"] as? Bool == true && Store.shared.dict("tint")["match"] as? Bool == true)
+        let undone = await tell("return Match.undo()")
+        await wait(3)
+        let back = screenPicture()
+        check("real: one Undo takes all three back", undone.hasPrefix("ok") && MacSettings.current()["iconStyle"] as? String == was.style && !Icons.hasOwn(plain) && back != canyon && (Store.shared.dict("background")["kind"] as? String) == "sea", "\(undone) \(back)")
+        // Work and free time, by hand, with icons that follow.
+        let modes = await tell("await Sill.patch({icons:{...Sill.state.icons,match:true}});const p=async id=>{const l=Studio.looks()[id];return{images:Studio.images(l.background),look:id,background:l.background,style:l.style,mac:{}}};await Sill.call('dayNight',{on:true,kind:'modes',timed:false,days:[],work:await p('graphite'),free:await p('sea')})")
+        await wait(7)
+        let work = screenPicture(), tint = MacSettings.current()["iconTint"] as? String ?? ""
+        check("real: work has its look", modes.hasPrefix("ok") && work.contains("scheduled-work") && Store.shared.state["mode"] as? String == "work" && Backdrop.owner == "modes", "\(modes) \(work)")
+        try? DayNight.switchOver(to: nil)
+        await wait(9)
+        check("real: one click is free time, and icons follow", screenPicture().contains("scheduled-free") && Store.shared.state["mode"] as? String == "free" && MacSettings.current()["iconTint"] as? String != tint, "\(screenPicture()) \(tint) \(MacSettings.current()["iconTint"] ?? "")")
+        Backdrop.hand(to: "me")
+        check("real: turning it off leaves nothing running", Store.shared.state["schedule"] == nil && Store.shared.state["mode"] == nil)
+        MacSettings.restore()
+        await wait(3)
+        check("real: Restore brings the first background back", screenPicture() == was.picture && MacSettings.current()["iconStyle"] as? String == was.style, screenPicture())
+        main.close()
+    }
+
     private static func pages(_ folder: URL) async {
         let main = open("index.html", "settings", NSSize(width: 1240, height: 780))
         await wait(6)
@@ -310,7 +393,7 @@ enum SelfTest {
         await picture(main, "0-welcome", folder)
         _ = await ask(main, "document.querySelector('#news .main')?.click()")
         let names = (await ask(main, "document.body.dataset.sections")).split(separator: ",").map(String.init)
-        check("has all its sections", names.count == 21, names.count)
+        check("has all its sections", names.count == 23, names.count)
         for (index, name) in names.enumerated() {
             _ = await ask(main, "(()=>{const b=document.createElement('button');b.dataset.section='\(name)';document.body.append(b);b.click();b.remove()})()")
             await wait(name == "icons" || name == "dockorder" ? 4 : 1.6)

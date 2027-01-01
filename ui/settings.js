@@ -3,20 +3,24 @@
 (async () => {
   await Sill.start();
   const S = Sill.state;
-  const SECTIONS = { home: 'Home', looks: 'Looks', daynight: 'Day & Night', background: 'Background', icons: 'App Icons', folders: 'Folders', gadgets: 'Gadgets', island: 'Island', apps: 'Apps', claude: 'Claude', files: 'Files', dockorder: 'Dock Order', groups: 'App Groups', windows: 'Windows', panel: 'Side Panel', focus: 'Focus', breaks: 'Breaks', standby: 'Stand By', dock: 'Dock', desktop: 'Desktop', restore: 'Restore' };
+  const SECTIONS = { home: 'Home', looks: 'Looks', background: 'Background', saved: 'Saved', daynight: 'Automatic', icons: 'App Icons', folders: 'Folders', gadgets: 'Gadgets', island: 'Island', apps: 'Apps', claude: 'Claude', files: 'Files', dockorder: 'Dock Order', groups: 'App Groups', windows: 'Windows', panel: 'Side Panel', focus: 'Focus', breaks: 'Breaks', standby: 'Stand By', dock: 'Dock', keys: 'Shortcuts', desktop: 'Desktop', restore: 'Restore' };
   // What the sidebar shows. A page with more than one part has tabs at its top.
-  const NAV = [['', ['home']], ['Style', ['looks', 'daynight'], ['background'], ['icons', 'folders'], ['gadgets']], ['Notch', ['island', 'apps'], ['claude']], ['Order', ['files', 'dockorder', 'groups'], ['windows', 'panel'], ['focus', 'breaks', 'standby']], ['Mac', ['dock', 'desktop', 'restore']]];
+  const NAV = [['', ['home']], ['Style', ['looks'], ['background', 'saved', 'daynight'], ['icons', 'folders'], ['gadgets']], ['Notch', ['island', 'apps'], ['claude']], ['Order', ['files', 'dockorder', 'groups'], ['windows', 'panel'], ['focus', 'breaks', 'standby']], ['Mac', ['dock', 'keys', 'desktop', 'restore']]];
   const NAMES = { files: 'Organize', dock: 'Mac' }, GLYPHS = { icons: 'appicons' };
   const pageOf = id => NAV.flatMap(([, ...pages]) => pages).find(p => p.includes(id)) || ['home'];
   let section = 'home', lookId = S.look || 'sea', chosen = 'clock', zone = 'left', places = null, busy = false;
   let running = [], minutes = 25, recording = null, update = '', fresh = false, arrangement = null, plan = null, skipped = new Set();
   let everyApp = [], tileWords = '', pulled = null, appPath = '', menuWords = '';
   const menusOf = new Map();
-  let iconApps = [], iconWork = '', way = { place: 'desktop', by: 'kind', days: 0 }, order = 'color', groupId = '', words = '';
+  let iconApps = [], iconWork = '', folderWork = '', way = { place: 'desktop', by: 'kind', days: 0 }, order = 'color', groupId = '', words = '';
   const inApps = () => section === 'apps' || section === 'claude';
   const include = { background: true, layout: true, mac: true };
   let draft = copy(S.background || LOOKS.sea.background);
-  if (await Backgrounds.setPhoto(await Sill.call('photo'))) { /* An earlier picture is ready to use again. */ }
+  // The newest picture someone chose, and small copies of the others for the lists.
+  let lastPhoto = S.background?.kind === 'photo' ? S.background.photo || '' : S.saved.findLast(b => b.background.kind === 'photo')?.background.photo || '';
+  await Backgrounds.setPhoto(await Sill.call('photo', { id: lastPhoto }).catch(() => null), false, lastPhoto);
+  async function loadThumbs() { for (const bg of [...S.saved.map(b => b.background), ...S.myLooks.map(l => l.background)]) if (bg.kind === 'photo' && !Backgrounds.hasAny(bg.photo)) await Backgrounds.setPhoto(await Sill.call('photoThumb', { id: bg.photo || '' }).catch(() => null), false, bg.photo, true); }
+  await loadThumbs();
 
   // The desktop reads these from the saved file, so the starting layout has to be in it.
   if (!Sill.saved.positions) Sill.patch({ positions: S.positions, gadgets: S.gadgets, style: S.style });
@@ -42,15 +46,16 @@
   // ---- The small desktop ----
   function view() {
     if (section === 'looks' || (section === 'home' && lookId !== (S.look || 'sea'))) { const l = currentLook(), p = parts(l); return { background: l.background, style: l.style, gadgets: p.gadgets, positions: p.positions, clock: { ...S.clock, kind: l.clock } }; }
+    if (section === 'saved') { const b = S.saved.find(b => b.id === savedId); return { background: b?.background || bgNow(), style: S.style, gadgets: S.gadgets, positions: S.positions, clock: S.clock }; }
     if (['icons', 'dockorder', 'groups', 'files'].includes(section)) return { background: S.background || mine || draft, style: S.style, gadgets: Object.fromEntries(Object.keys(GADGETS).map(id => [id, { on: false }])), positions: S.positions, clock: S.clock };
     if (section === 'island') return { background: S.background || mine || draft, style: S.style, gadgets: Object.fromEntries(Object.keys(GADGETS).map(id => [id, { on: false }])), positions: S.positions, clock: S.clock };
     return { background: section === 'background' ? draft : S.background || mine || draft, style: S.style, gadgets: S.gadgets, positions: S.positions, clock: S.clock };
   }
-  const chosenLook = part => allLooks()[S.dayNight[part]] || LOOKS[part === 'day' ? 'dunes' : 'sea'];
+  const pair = () => autoPick === 'modes' ? [S.modes.work, S.modes.free] : autoPick === 'daynight' ? [S.dayNight.day, S.dayNight.night] : null, lookOf = (id, other) => allLooks()[id] || LOOKS[other];
   function paintStage(paper, bg, bar) {
-    if (section !== 'daynight') { Backgrounds.paint(paper, bg, 1, bar); return; }
+    const two = section === 'daynight' && pair(); if (!two) { Backgrounds.paint(paper, bg, 1, bar); return; }
     const night = document.createElement('canvas'); night.width = paper.width; night.height = paper.height;
-    Backgrounds.paint(paper, chosenLook('day').background); Backgrounds.paint(night, chosenLook('night').background);
+    Backgrounds.paint(paper, lookOf(two[0], 'dunes').background); Backgrounds.paint(night, lookOf(two[1], 'sea').background);
     const c = paper.getContext('2d'), w = paper.width, h = paper.height, lean = h * .16;
     c.save(); c.beginPath(); c.moveTo(w / 2 + lean, 0); c.lineTo(w, 0); c.lineTo(w, h); c.lineTo(w / 2 - lean, h); c.closePath(); c.clip(); c.drawImage(night, 0, 0); c.restore();
   }
@@ -68,7 +73,7 @@
     const scale = Math.min((area.width - 64) / screen.width, (area.height - 40) / screen.height);
     const w = Math.round(screen.width * scale), h = Math.round(screen.height * scale), v = view(), paper = $('#paper');
     box.style.width = `${w}px`; box.style.height = `${h}px`;
-    const key = JSON.stringify([w, h, v.background, Backgrounds.hasPhoto(), section === 'daynight' && [chosenLook('day').background, chosenLook('night').background]]);
+    const key = JSON.stringify([w, h, v.background, Backgrounds.loaded(), section === 'daynight' && pair()]);
     if (key !== painted) {
       const kind = v.background.kind + v.background.colors + v.background.seed, old = $('#old');
       if (painted && kind !== shownKind && paper.width) { old.width = paper.width; old.height = paper.height; old.getContext('2d').drawImage(paper, 0, 0); old.getAnimations().forEach(a => a.cancel()); old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 420, easing: 'ease-out' }); }
@@ -211,51 +216,39 @@
   }
 
   // ---- App icons in the color of the background ----
-  const sources = new Map(), tinted = new Map();
-  const source = path => { if (!sources.has(path)) sources.set(path, Sill.call('iconPicture', { path }).then(async data => { const i = new Image(); i.src = data; await i.decode(); return i; }).catch(() => null)); return sources.get(path); };
-  const iconColor = () => S.icons.color || backgroundColor();
-  /// The color the background has as a whole, a little stronger, so that it does not turn to gray. A gray background stays gray.
-  const seenColors = new Map();
-  function backgroundColor(bg = S.background || mine || draft) {
-    const key = JSON.stringify([bg.kind, bg.colors, bg.seed, Backgrounds.hasPhoto()]); if (seenColors.has(key)) return seenColors.get(key);
-    const c = document.createElement('canvas'); c.width = 64; c.height = 40; Backgrounds.paint(c, bg); const d = c.getContext('2d').getImageData(0, 0, 64, 40).data, sum = [0, 0, 0]; let all = 0;
-    for (let i = 0; i < d.length; i += 4) { const hi = Math.max(d[i], d[i + 1], d[i + 2]), w = .15 + (hi - Math.min(d[i], d[i + 1], d[i + 2])) / 255 + hi / 510; all += w; for (let k = 0; k < 3; k++) sum[k] += d[i + k] * w; }
-    const v = sum.map(x => x / all), mean = (v[0] + v[1] + v[2]) / 3, out = `#${v.map(x => Math.round(Math.max(0, Math.min(255, mean + (x - mean) * 1.35))).toString(16).padStart(2, '0')).join('')}`;
-    seenColors.set(key, out); return out;
-  }
+  const tinted = new Map(), { source, sealed } = Match, bgNow = () => S.background || mine || draft, iconColor = () => Match.iconColor(bgNow()), backgroundColor = () => Match.backgroundColor(bgNow());
   const wanted = new Set(S.icons.painted);
-  const sealed = path => path.startsWith('/System/');
   async function iconPreview(path) {
     const { scope, tone } = S.icons, on = scope === 'all' ? tone !== 'own' : wanted.has(path) && !sealed(path), image = await source(path); if (!image) return null; if (!on) return image.src;
     const key = [path, tone, iconColor()].join(); if (!tinted.has(key)) tinted.set(key, (tone === 'clear' ? Paint.clear(image, 'dark', 256) : Paint.app(image, iconColor(), tone === 'light' ? 'light' : 'dark', 256)).toDataURL());
     return tinted.get(key);
   }
   async function loadIconApps() { iconApps = await Sill.call('iconApps').catch(() => []); if (['icons', 'dockorder', 'groups'].includes(section)) { strip(); controls(); stage(); } }
-  const numbers = hex => [1, 3, 5].map(i => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(4)).join(' ') + ' 1.0';
-  async function applyIcons(quiet) {
-    const { scope, tone } = S.icons, color = iconColor(); iconWork = 'Coloring…'; controls();
+  let iconBlocked = false, inner = 0;
+  // What Sill does on its own is one step, not many, for Command Z.
+  const asOne = async run => { inner++; try { return await run(); } finally { inner--; } };
+  async function applyIcons() {
+    iconWork = 'Coloring…'; controls();
     try {
-      if (scope === 'all') {
-        if (S.icons.painted.length) { await Sill.call('clearIcons', { paths: S.icons.painted }); await Sill.patch({ icons: { ...S.icons, painted: [] } }); wanted.clear(); }
-        const style = { dark: 'TintedDark', light: 'TintedLight', clear: 'ClearDark', own: '' }[tone];
-        await Sill.call('mac', { changes: { ...(style.startsWith('Tinted') ? { iconTintName: 'Other', iconTint: numbers(color) } : {}), iconStyle: style } });
-        if (!quiet) toast(tone === 'own' ? 'Your apps have their own colors again' : 'All icons are in one color now');
-        return;
-      }
-      if (/^(Tinted|Clear)/.test(Sill.mac.iconStyle || '')) await Sill.call('mac', { changes: { iconStyle: '' } });
-      const gone = S.icons.painted.filter(p => !wanted.has(p)); if (gone.length) await Sill.call('clearIcons', { paths: gone });
-      const done = []; let refused = false;
-      for (const path of [...wanted].filter(p => !sealed(p))) {
-        const image = await source(path); if (!image) continue;
-        try { await Sill.call('paintIcon', { path, data: Paint.app(image, color, tone === 'light' ? 'light' : 'dark', 1024).toDataURL().split(',')[1] }); done.push(path); iconWork = `Coloring ${done.length} of ${wanted.size}…`; controls(); }
-        catch (e) { if (e.message === 'permission') { refused = true; break; } throw e; }
-      }
-      await Sill.patch({ icons: { ...S.icons, painted: done } }); if (done.length || gone.length) await Sill.call('showIcons');
-      iconBlocked = refused; if (!quiet) toast(refused ? 'macOS needs your permission first' : done.length === 1 ? '1 icon changed' : `${done.length} icons changed`);
+      const r = await asOne(() => Match.icons(bgNow(), wanted, (n, all) => { iconWork = `Coloring ${n} of ${all}…`; controls(); })); iconBlocked = r.refused; if (S.icons.scope === 'all') wanted.clear();
+      toast(r.refused ? 'macOS needs your permission first' : S.icons.scope === 'all' ? S.icons.tone === 'own' ? 'Your apps have their own colors again' : 'All icons are in one color now' : r.done === 1 ? '1 icon changed' : r.done ? `${r.done} icons changed` : 'Your apps have their own icons again');
     } finally { iconWork = ''; all(); }
   }
-  let iconBlocked = false;
-  const followIcons = async () => { if (S.icons.match && S.icons.tone !== 'own') { await Sill.patch({ icons: { ...S.icons, color: '' } }); await applyIcons(true); } };
+  const follow = () => S.background ? asOne(() => Match.follow(S.background)) : null;
+
+  // ---- Who decides what the background is ----
+  const OWNERS = { me: ['Only Me', 'It stays until you change it'], fresh: ['New Variations', 'The same background, drawn anew'], rotate: ['My Backgrounds in Turn', 'The ones you saved'], daynight: ['Day and Night', 'Two looks by the clock'], modes: ['Work and Free Time', 'Two looks, by time or one click'] };
+  let autoPick = S.auto, savedId = S.saved[0]?.id || '';
+  // Something chosen by hand stays. What would have changed it again is turned off, and says so.
+  async function byHand() {
+    if (S.auto === 'me' || (S.auto === 'fresh' && draft.kind !== 'photo')) return;
+    const was = OWNERS[S.auto][0]; await Sill.call('backdrop', { owner: 'me' }); S.auto = autoPick = 'me'; toast(`${was} is off now, so this one stays`);
+  }
+  // ---- Everything in one color ----
+  async function matchAll(first) {
+    const r = await asOne(() => Match.everything(first ? currentLook().background : bgNow(), first)); iconBlocked = r.problem === 'permission';
+    toast(iconBlocked ? 'macOS needs your permission for the ticked icons. See App Icons' : r.problem ? r.problem : `Background, icons and ${r.folders === 1 ? '1 folder' : `${r.folders} folders`} match`);
+  }
 
   // ---- Groups and the order of the Dock ----
   const KINDS = { 'social-networking': 'Social', 'developer-tools': 'Coding', productivity: 'Work', business: 'Work', utilities: 'Tools', music: 'Music and Video', video: 'Music and Video', entertainment: 'Music and Video', photography: 'Creative', 'graphics-design': 'Creative', education: 'Study', reference: 'Study', news: 'Reading', books: 'Reading', finance: 'Money', lifestyle: 'Life', travel: 'Life', 'healthcare-fitness': 'Life', weather: 'Life', games: 'Games' };
@@ -280,23 +273,8 @@
 
   // ---- Folder colors ----
   const FOLDERS = ['#e07b6a', '#e8a15c', '#e6c565', '#8fb573', '#5fa39b', '#6f9fc8', '#8a86c9', '#c58ab5', '#e9b7b3', '#d9cbb4', '#8d8f96', '#3a3d45'];
-  const folder = { color: FOLDERS[4], mark: '' }; let folderBase = null;
-  async function loadFolder() {
-    const image = new Image(); image.src = await Sill.call('folderIcon'); await image.decode(); folderBase = image;
-  }
-  // Keeps the shading of the Mac's own folder and swaps its color.
-  function tint(canvas, color, mark) {
-    const c = canvas.getContext('2d', { willReadFrequently: true }), size = canvas.width; c.clearRect(0, 0, size, size); if (!folderBase) return;
-    c.drawImage(folderBase, 0, 0, size, size);
-    const image = c.getImageData(0, 0, size, size), d = image.data, to = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16)); let sum = 0, count = 0;
-    const light = i => .2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2];
-    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { sum += light(i); count++; }
-    const middle = sum / Math.max(1, count);
-    for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { const t = light(i) / middle; for (let q = 0; q < 3; q++) d[i + q] = t < 1 ? to[q] * (.25 + .75 * t) : to[q] + (255 - to[q]) * Math.min(1, (t - 1) * 1.1); }
-    c.putImageData(image, 0, 0);
-    if (mark) { c.font = `600 ${size * .3}px ui-rounded, -apple-system, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = Backgrounds.light(color) > .45 ? 'rgba(0,0,0,.42)' : 'rgba(255,255,255,.7)'; c.fillText(mark, size / 2, size * .57); }
-  }
-  async function drawFolder() { if (!folderBase) { await attempt(loadFolder); thumbs.clear(); strip(); } tint($('#folder'), folder.color, folder.mark); }
+  const tint = (canvas, color, mark) => Match.drawFolder(canvas, color, mark), folderColor = () => Match.folderColor(bgNow());
+  async function drawFolder() { if (!Match.hasBase()) { await attempt(Match.folderBase); thumbs.clear(); strip(); } tint($('#folder'), folderColor(), S.tint.mark); }
 
   // Drag gadgets on the small desktop.
   let held = null;
@@ -327,7 +305,7 @@
   // ---- The strip under the desktop ----
   const thumbs = new Map();
   function thumb(bg) {
-    const key = JSON.stringify([bg, Backgrounds.hasPhoto()]);
+    const key = JSON.stringify([bg, Backgrounds.loaded()]);
     if (!thumbs.has(key)) { const c = document.createElement('canvas'); c.width = 296; c.height = 186; Backgrounds.paint(c, bg, 2); thumbs.set(key, c.toDataURL('image/jpeg', .88)); }
     return thumbs.get(key);
   }
@@ -335,15 +313,16 @@
   function strip() {
     const box = $('#strip'); let html = '';
     if (section === 'looks' || section === 'home') html = Object.entries(allLooks()).map(([id, l]) => card(`data-look="${esc(id)}"`, l.name, thumb(l.background), id === lookId)).join('');
-    if (section === 'background') html = Object.entries(Backgrounds.kinds).map(([id, k]) => id === 'photo' && !Backgrounds.hasPhoto()
+    if (section === 'background') html = Object.entries(Backgrounds.kinds).map(([id, k]) => id === 'photo' && !Backgrounds.hasAny(lastPhoto)
       ? `<button class="card empty" data-photo><span class="slot">${icon('image', 24)}</span><span>Your Picture</span></button>`
-      : card(`data-kind="${id}"`, k.name, thumb(id === draft.kind ? draft : { kind: id, colors: k.palettes[0], seed: k.seed, blur: 0, dim: 0, grain: 0 }), id === draft.kind)).join('');
+      : card(`data-kind="${id}"`, k.name, thumb(id === draft.kind ? draft : { kind: id, photo: id === 'photo' ? lastPhoto : undefined, colors: k.palettes[0], seed: k.seed, blur: 0, dim: 0, grain: 0 }), id === draft.kind)).join('');
+    if (section === 'saved') html = S.saved.map(b => card(`data-saved="${esc(b.id)}"`, b.name, thumb(b.background), b.id === savedId)).join('');
     if (section === 'gadgets') html = Object.entries(GADGETS).map(([id, g]) => `<div class="pick${id === chosen ? ' chosen' : ''}"><button data-gadget="${id}" aria-pressed="${id === chosen}">${icon(id, 22)}<span>${g.name}</span></button><input type="checkbox" class="switch" data-set="on:${id}" aria-label="Show ${g.name}"${S.gadgets[id].on ? ' checked' : ''}></div>`).join('');
     if (section === 'apps' || (section === 'island' && S.island.show === 'app')) {
       const apps = inApps(), now = apps ? thisApp().path : S.island.app?.path;
       html = appsHere().map(a => `<button class="adds of-app" data-${apps ? 'app' : 'only'}="${esc(a.path)}" aria-pressed="${a.path === now}" title="${esc(a.name)}">${a.path === 'claude' ? `<span style="height:38px;display:grid;place-items:center">${icon('claude', 26)}</span>` : `<span class="app-icon" data-icon="${esc(a.path)}"></span>`}<span>${esc(a.name)}</span>${appGlow(a.path) ? `<i class="on-dot" style="--dot:${esc(appGlow(a.path))}"></i>` : ''}</button>`).join('');
     } else if (section === 'island') { const have = new Set(tilesNow().map(Island.key)), all = [...Object.keys(Island.TOOLS).filter(k => k !== 'lyrics' || Sill.lyricBar).map(k => ({ k })), ...Object.keys(Island.DOES).map(id => ({ k: 'do', id }))]; html = all.map(t => `<button class="adds" data-tool="${Island.key(t)}" aria-pressed="${have.has(Island.key(t))}">${icon(Island.glyph(t), 21)}<span>${Island.label(t)}</span><i>${icon(have.has(Island.key(t)) ? 'check' : 'plus', 11)}</i></button>`).join(''); }
-    if (section === 'folders') html = FOLDERS.map(c => { const key = `folder${c}${!!folderBase}`; if (!thumbs.has(key)) { const t = document.createElement('canvas'); t.width = t.height = 128; tint(t, c, ''); thumbs.set(key, t.toDataURL()); } return `<button class="tinted" data-folder-color="${c}" aria-label="Folder color ${c}" aria-pressed="${c === folder.color}"><img src="${thumbs.get(key)}" alt=""></button>`; }).join('');
+    if (section === 'folders') html = FOLDERS.map(c => { const key = `folder${c}${Match.hasBase()}`; if (!thumbs.has(key)) { const t = document.createElement('canvas'); t.width = t.height = 128; tint(t, c, ''); thumbs.set(key, t.toDataURL()); } return `<button class="tinted" data-folder-color="${c}" aria-label="Folder color ${c}" aria-pressed="${c === folderColor()}"><img src="${thumbs.get(key)}" alt=""></button>`; }).join('');
     if (section === 'windows') { html = Object.entries(ZONES).map(([id, z]) => `<div class="zone${id === zone ? ' on' : ''}" data-over="${id}"><button data-zone="${id}">${zoneIcon(id)}<span>${z[0]}</span></button>${keyButton(id)}</div>`).join(''); }
     if (section === 'focus') html = running.map(a => `<div class="app"><span class="app-icon" data-icon="${esc(a.path)}"></span><span><b>${esc(a.name)}</b><small>${a.front ? 'In front' : a.hidden ? 'Hidden' : a.idle >= 1 ? `Not used for ${a.idle} min` : 'Open'}</small></span>${S.focus.keep.includes(a.bundle) ? `<button class="plain" data-unkeep="${esc(a.bundle)}">Always Shown</button>` : `<button class="plain" data-keep="${esc(a.bundle)}">Never Hide</button>${a.front ? '' : `<button class="plain" data-act="${a.hidden ? 'show' : 'hide'}" data-pid="${a.pid}">${a.hidden ? 'Show' : 'Hide'}</button>`}`}</div>`).join('');
     if (section === 'files' && plan) html = Object.entries(plan.counts).sort((x, y) => y[1] - x[1]).map(([name, n]) => `<div class="pick"><span class="count">${n}</span><span>${name}</span><input type="checkbox" class="switch" data-set="kind:${name}" aria-label="Sort ${name}"${skipped.has(name) ? '' : ' checked'}></div>`).join('');
@@ -351,7 +330,7 @@
       const pinned = new Map(Sill.dock.map((a, i) => [a.path, i])), g = group_(), have = new Set(g?.apps.map(a => a.path)), list = [...iconApps].sort((a, b) => (pinned.get(a.path) ?? 999) - (pinned.get(b.path) ?? 999) || a.sealed - b.sealed || a.name.localeCompare(b.name)).slice(0, 80), free = S.icons.scope === 'some';
       html = section === 'groups' && !g ? '' : list.map(a => { const on = section === 'groups' ? have.has(a.path) : free ? wanted.has(a.path) && !a.sealed : S.icons.tone !== 'own', shut = section === 'icons' && free && a.sealed; return `<button class="adds of-app" data-tick="${esc(a.path)}" aria-pressed="${on}" title="${esc(shut ? `macOS does not let ${a.name} change by itself` : a.name)}"${section === 'icons' && (!free || shut) ? ' disabled' : ''}><span class="app-icon" data-icon="${esc(a.path)}"></span><span>${esc(a.name)}</span>${shut ? `<i>${icon('lock', 12)}</i>` : section === 'groups' || free ? `<b class="tick${on ? ' on' : ''}">${on ? icon('check', 11) : ''}</b>` : ''}</button>`; }).join('');
     }
-    box.className = `strip strip-${section === 'home' ? 'looks' : ['icons', 'groups'].includes(section) ? 'ticks' : section === 'files' ? 'desktop' : section}`; box.hidden = !html;
+    box.className = `strip strip-${['home', 'saved'].includes(section) ? 'looks' : ['icons', 'groups'].includes(section) ? 'ticks' : section === 'files' ? 'desktop' : section}`; box.hidden = !html;
     if (box._html !== html) { const x = box.scrollLeft; box._html = html; box.innerHTML = html; box.scrollLeft = x; if (['focus', 'apps', 'island', 'icons', 'groups'].includes(section)) dockIcons(box); }
   }
 
@@ -377,9 +356,12 @@
 
   const action = (attr, text, off = false) => `<footer><button class="main" ${attr}${off ? ' disabled' : ''}>${text}</button></footer>`;
   // ---- Finding a setting by what it is called ----
-  const INDEX = [['Change the whole look', 'looks', 'theme wallpaper colors'], ['Wallpaper and background', 'background', 'picture image'], ['App icon colors', 'icons', 'tint theme gray grey match'], ['Folder colors', 'folders', 'finder icon'], ['Gadgets and widgets', 'gadgets', 'clock calendar weather todo notes timer'], ['Light and dark by time', 'daynight', 'night schedule'], ['What the notch shows', 'island', 'control center tiles'], ['Buttons for an app', 'apps', 'commands menus'], ['Claude glow and limits', 'claude', 'usage tokens done finished weekly'], ['Tidy Desktop or Downloads', 'files', 'organize sort files clean'], ['Arrange the Dock', 'dockorder', 'order color organize apps'], ['App groups', 'groups', 'folders organize launcher'], ['Snap windows', 'windows', 'left right half workspace move'], ['Side panel and search', 'panel', 'launcher clipboard'], ['Focus and hiding apps', 'focus', 'background apps dim'], ['Breaks', 'breaks', 'rest eyes'], ['Stand By clock', 'standby', 'screensaver'], ['Dock size and position', 'dock', 'hide magnify'], ['Dark Mode and accent', 'dock', 'light appearance'], ['Hidden files and extensions', 'dock', 'finder path bar'], ['Open at login', 'dock', 'start update version'], ['Screenshots', 'desktop', 'format png folder'], ['Color picker', 'desktop', 'hex'], ['Undo everything', 'restore', 'reset original back']];
+  const INDEX = [['Match everything', 'home', 'background icons folders same color'], ['My saved backgrounds', 'saved', 'favorites keep wallpaper'], ['Work and free time', 'daynight', 'mode school schedule switch look'], ['Tidy every week', 'files', 'automatic clean downloads weekly'], ['Shortcuts', 'keys', 'keyboard keys hotkey'], ['Change the whole look', 'looks', 'theme wallpaper colors'], ['Wallpaper and background', 'background', 'picture image'], ['App icon colors', 'icons', 'tint theme gray grey match'], ['Folder colors', 'folders', 'finder icon'], ['Gadgets and widgets', 'gadgets', 'clock calendar weather todo notes timer'], ['Day and night', 'daynight', 'light dark time schedule automatic wallpaper'], ['What the notch shows', 'island', 'control center tiles'], ['Buttons for an app', 'apps', 'commands menus'], ['Claude glow and limits', 'claude', 'usage tokens done finished weekly'], ['Tidy Desktop or Downloads', 'files', 'organize sort files clean'], ['Arrange the Dock', 'dockorder', 'order color organize apps'], ['App groups', 'groups', 'folders organize launcher'], ['Snap windows', 'windows', 'left right half workspace move'], ['Side panel and search', 'panel', 'launcher clipboard'], ['Focus and hiding apps', 'focus', 'background apps dim'], ['Breaks', 'breaks', 'rest eyes'], ['Stand By clock', 'standby', 'screensaver'], ['Dock size and position', 'dock', 'hide magnify'], ['Dark Mode and accent', 'dock', 'light appearance'], ['Hidden files and extensions', 'dock', 'finder path bar'], ['Open at login', 'dock', 'start update version'], ['Screenshots', 'desktop', 'format png folder'], ['Color picker', 'desktop', 'hex'], ['Undo everything', 'restore', 'reset original back']];
   const hits = () => { const q = words.trim().toLowerCase().split(/\s+/); return INDEX.filter(([a, , b]) => q.every(w => `${a} ${b}`.toLowerCase().includes(w))).slice(0, 7); };
   const hitList = () => { if (!words.trim()) return ''; const h = hits(); return h.length ? h.map(([name, id]) => `<button class="row go" data-section="${id}"><span>${esc(name)}</span>${icon('chevron', 15)}</button>`).join('') : '<p class="row">Nothing by that name</p>'; };
+  const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const weeklyRows = () => { const w = S.weekly, n = S.tidyNews, pick = (id, now, all) => `<select class="field" data-set="weekly.${id}">${all.map(([v, t]) => `<option value="${v}"${v === now ? ' selected' : ''}>${t}</option>`).join('')}</select>`; return `<h2>Every Week, by Itself</h2>${group(toggle('weekly.on', 'Tidy Every Week', w.on, n ? `Last time ${n.count === 1 ? '1 file' : `${n.count} files`}, ${new Date(n.at).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}` : 'Files of a known kind only'), ...(w.on ? [row('Where', pick('place', w.place, [['downloads', 'Downloads'], ['desktop', 'Desktop']])), row('On', pick('day', w.day, DAYS.map((d, i) => [i, d]))), row('At', pick('hour', w.hour, Array.from({ length: 24 }, (_, h) => [h, `${String(h).padStart(2, '0')}:00`]))), row('Leave Alone', pick('days', w.days, [[1, 'files from today'], [3, 'the last 3 days'], [7, 'the last week'], [30, 'the last month']]))] : []))}${w.on ? '<p class="note">If your Mac is asleep then, it happens when it wakes. Undo stays here until the next tidy.</p>' : ''}`; };
+  const kept = bg => S.saved.some(b => JSON.stringify(b.background) === JSON.stringify(bg));
   const goRow = (id, title, note) => `<button class="row go" data-section="${id}"><span>${title}<small>${note}</small></span>${icon('chevron', 15)}</button>`;
   function claudeWord() {
     const c = S.claude, all = Sill.claude.sessions || [], n = k => all.filter(x => x.state === k).length; if (!c.on && !c.chats) return 'Off';
@@ -388,12 +370,14 @@
   const meter = m => `<div class="row meter"><span>${m.name}<small>${esc(m.note)}</small></span><span class="gauge"><i style="transform:scaleX(${Math.min(1, m.part || 0)})"${m.part >= .9 ? ' class="full"' : m.part >= .75 ? ' class="high"' : ''}></i></span><output>${m.value}</output></div>`;
   const inspect = {
     home() {
-      const c = S.claude, on = c.on || c.chats, [five, week] = Island.claudeNow().meters;
+      const c = S.claude, on = c.on || c.chats, [five, week] = Island.claudeNow().meters, other = lookId !== (S.look || 'sea'), bg = other ? currentLook().background : bgNow();
       return `<h1>Home</h1><form class="group" id="findForm"><div class="row find"><div><input id="homeWords" type="text" value="${esc(words)}" placeholder="What do you want to change?" aria-label="Find a setting" autocomplete="off" spellcheck="false"></div></div><div id="homeFound">${hitList()}</div></form>
         ${Sill.mac.windowsAllowed ? '' : '<div class="ask"><p><b>One permission is missing.</b> Claude’s glow, moving windows and app buttons need Accessibility.</p><button class="plain" data-allow>Allow…</button></div>'}
-        <h2>Change Something</h2>${group(goRow('looks', 'The Whole Look', 'Background, gadgets and colors at once'), goRow('icons', 'App Icons', 'In the color of your background'), goRow('files', 'Tidy My Files', 'Desktop or Downloads, with Undo'), goRow('groups', 'Group My Apps', 'Folders of apps in the notch'))}
+        <h2>Background, Icons and Folders</h2><div class="group match"><div class="trio" aria-hidden="true"><img src="${thumb(bg)}" alt=""><span>${Sill.dock.slice(1, 4).map(a => `<i data-tinted="${esc(a.path)}"></i>`).join('')}</span><canvas data-folder-mini width="160" height="160"></canvas></div>${toggle('follow', 'Keep Them Matched', S.tint.match ?? true, 'Whenever the background changes')}</div>
+        ${other ? `<button class="plain wide" data-use>Only Apply ${esc(currentLook().name)}</button>` : ''}${Sill.mac.canUnmatch ? '<button class="plain wide" data-unmatch>Undo the Last Match</button>' : ''}
         <h2>At the Notch</h2>${group(toggle('island.on', 'Island', S.island.on, Sill.screens.some(s => s.notch) ? 'Move the pointer into the camera' : 'Move the pointer to the top middle'), toggle('claude.chats', 'Claude', c.chats, esc(claudeWord())), ...(on ? [meter(five), meter(week)] : []))}
-        ${lookId !== (S.look || 'sea') ? action('data-use', busy ? 'Applying…' : `Apply ${esc(currentLook().name)}`, busy) : ''}`;
+        <h2>Go To</h2>${group(goRow('daynight', 'Work and Free Time', S.auto === 'me' ? 'A look for each' : `Now ${OWNERS[S.auto][0]}`), goRow('files', 'Tidy My Files', S.weekly.on ? `Every ${DAYS[S.weekly.day]}, by itself` : 'Now, or every week by itself'), goRow('groups', 'Group My Apps', 'Folders of apps in the notch'), goRow('keys', 'Shortcuts', 'Three to remember'))}
+        ${action('data-everything', busy ? 'Matching…' : other ? `Apply ${esc(currentLook().name)} and Match` : 'Match Everything', busy)}`;
     },
     icons() {
       const i = S.icons, all = i.scope === 'all', bg = S.background || mine || draft, n = [...wanted].filter(p => !sealed(p)).length, dots = [...new Set([backgroundColor(), ...bg.colors, S.style.accent])].slice(0, 7);
@@ -411,7 +395,7 @@
       return `<h1>Organize Files</h1><p class="lead">Sorts loose files into folders. Your own folders stay as they are, and Undo puts every file back.</p>
         ${group(choice('way.place', 'Where', way.place, [['desktop', 'Desktop'], ['downloads', 'Downloads']]), choice('way.by', 'Into Folders by', way.by, [['kind', 'Kind'], ['month', 'Month']]), row('Only Files', `<select class="field" data-set="way.days">${[[0, 'of any age'], [7, 'older than a week'], [30, 'older than a month'], [90, 'older than 3 months']].map(([v, t]) => `<option value="${v}"${v === way.days ? ' selected' : ''}>${t}</option>`).join('')}</select>`))}
         <p class="note">${!plan ? '' : Object.keys(plan.counts).length ? 'Turn off below what should stay where it is.' : `Nothing to sort in ${where}.`}</p>
-        ${plan?.undo ? `<button class="plain wide" data-untidy>Undo Last Tidy (${plan.undo})</button>` : ''}${total ? action('data-tidy', `Tidy ${total} ${total === 1 ? 'File' : 'Files'}`) : ''}`;
+        ${weeklyRows()}${plan?.undo ? `<button class="plain wide" data-untidy>Undo Last Tidy (${plan.undo})</button>` : ''}${total ? action('data-tidy', `Tidy ${total} ${total === 1 ? 'File' : 'Files'}`) : ''}`;
     },
     dockorder() {
       loadHues();
@@ -439,7 +423,8 @@
         <div class="palettes" role="group" aria-label="Color sets">${kind.palettes.map((p, i) => `<button data-palette="${i}" aria-label="Color set ${i + 1}" aria-pressed="${p.join() === draft.colors.join()}">${p.map(c => `<i style="background:${c}"></i>`).join('')}</button>`).join('')}</div>
         ${group(`<div class="row mixer stacked" role="group" aria-label="Colors"><span class="legend">Colors</span><div>${draft.colors.map((c, i) => `<input type="color" data-color="${i}" value="${c}" aria-label="Color ${i + 1}">`).join('')}</div></div>`, '<div class="row"><span>Colors from a Picture</span><button class="plain" data-borrow>Choose…</button></div>', `<div class="row"><span>Composition</span><button class="plain" data-shuffle>${icon('shuffle', 15)}New Variation</button></div>`)}`}
         ${group(slider('bg.dim', 'Darken', draft.dim, 0, 1, .02, percent), slider('bg.blur', 'Blur', draft.blur, 0, 1, .02, percent), slider('bg.grain', 'Grain', draft.grain, 0, 1, .02, percent))}
-        ${group(toggle('bg.bar', 'Black Menu Bar', !!draft.bar, 'Hides the notch'), toggle('everySpace', 'Show on All Spaces', S.everySpace), isPhoto ? '' : row('Refresh It', `<select class="field" data-set="fresh">${[['off', 'Never'], ['hour', 'Every hour'], ['day', 'Every day']].map(([v, t]) => `<option value="${v}"${v === S.fresh ? ' selected' : ''}>${t}</option>`).join('')}</select>`))}
+        ${group(toggle('bg.bar', 'Black Menu Bar', !!draft.bar, 'Hides the notch'), toggle('everySpace', 'Show on All Spaces', S.everySpace), `<div class="row"><span>Changes by Itself<small>${OWNERS[S.auto][0]}</small></span><button class="plain" data-section="daynight">Choose…</button></div>`)}
+        ${group(toggle('follow', 'Icons and Folders Follow', S.icons.match && S.tint.match, 'They take its color when you set it'), `<div class="row"><span>Keep for Later</span><button class="plain" data-keep-bg>${kept(draft) ? 'Saved' : 'Keep This One'}</button></div>`)}
         ${action('data-setbg', busy ? 'Setting…' : 'Set Background', busy)}`;
     },
     gadgets() {
@@ -448,21 +433,38 @@
         <h2>All Gadgets</h2>${group(toggle('makeRoom', 'Make Room for Apple Widgets', S.makeRoom, 'Gadgets under one move beside it'))}${styleControls()}${chosen === 'weather' ? '<p class="note">Forecasts by Open-Meteo</p>' : ''}`;
     },
     folders() {
-      return `<h1>Folder Colors</h1>${group(`<div class="row"><span>Color</span><input type="color" data-folder-pick value="${folder.color}" aria-label="Folder color"></div>`, row('Symbol', `<input type="text" class="field short" data-folder-mark maxlength="4" value="${esc(folder.mark)}" placeholder="None">`, 'A letter or an emoji'))}
-        <button class="plain wide" data-folder-reset>Restore Original Icons…</button>${action('data-folder-apply', 'Choose Folders…')}`;
+      const t = S.tint, n = t.painted.length, where = id => `<label class="row"><span>${{ desktop: 'On the Desktop', documents: 'In Documents', downloads: 'In Downloads' }[id]}</span><input type="checkbox" class="switch" data-set="place:${id}"${t.places.includes(id) ? ' checked' : ''}></label>`;
+      return `<h1>Folder Colors</h1>${group(`<div class="row"><span>Color<small>${t.color ? 'Your own choice' : 'From your background'}</small></span><span class="pair">${t.color ? '<button class="plain" data-folder-auto>Match</button>' : ''}<input type="color" data-folder-pick value="${folderColor()}" aria-label="Folder color"></span></div>`, row('Symbol', `<input type="text" class="field short" data-folder-mark maxlength="4" value="${esc(t.mark)}" placeholder="None">`, 'A letter or an emoji'), toggle('tint.match', 'Follow My Background', !!t.match, 'New background, new folder color'))}
+        <h2>Which Folders</h2>${group(where('desktop'), where('documents'), where('downloads'), '<div class="row"><span>Others</span><button class="plain" data-folder-apply>Choose…</button></div>')}
+        <p class="note">Only folders right inside those places. Code projects, and folders that already have an icon of their own, are left alone. Nothing inside a folder changes.</p>
+        ${n ? `<button class="plain wide" data-folder-clear>Give ${n === 1 ? 'the Folder' : `All ${n} Folders`} the Old Icon Back</button>` : ''}${action('data-folder-match', folderWork || 'Color My Folders', !!folderWork || (!t.places.length && !t.own.length))}`;
     },
     daynight() {
-      const d = S.dayNight, options = part => `<select class="field" data-set="dayNight.${part}" aria-label="Look for the ${part}">${Object.entries(allLooks()).map(([id, l]) => `<option value="${esc(id)}"${id === d[part] ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select>`;
-      const time = (id, label) => row(label, `<input type="time" class="field" data-set="dayNight.${id}" value="${esc(d[id])}">`);
-      return `<h1>Day & Night</h1><p class="lead">Changes the background, gadget colors and light or dark mode at the times you choose.</p>${group(row('Day', options('day')), time('dayAt', 'Starts at'))}${group(row('Night', options('night')), time('nightAt', 'Starts at'))}
-        ${d.on ? '<button class="link" data-daynight-off>Turn Off</button>' : ''}${action('data-daynight', busy ? 'Preparing…' : d.on ? 'Update' : 'Turn On', busy)}`;
+      const now = autoPick, list = Object.entries(allLooks()), pick = (id, label, value) => row(label, `<select class="field" data-set="${id}" aria-label="Look for ${label}">${list.map(([k, l]) => `<option value="${esc(k)}"${k === value ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select>`), time = (id, label, value) => row(label, `<input type="time" class="field" data-set="${id}" value="${esc(value)}">`);
+      const every = group(row('How Often', `<select class="field" data-set="fresh">${[['hour', 'Every hour'], ['day', 'Every day']].map(([v, t]) => `<option value="${v}"${v === S.fresh || (v === 'day' && S.fresh === 'off') ? ' selected' : ''}>${t}</option>`).join('')}</select>`)), d = S.dayNight, m = S.modes, on = S.auto === now, go = on ? 'Update' : 'Turn On';
+      const more = { me: () => '', fresh: () => every, rotate: () => S.saved.length < 2 ? `<p class="note">Save at least two under My Backgrounds first.</p>` : every,
+        daynight: () => `${group(pick('dayNight.day', 'Day', d.day), time('dayNight.dayAt', 'Starts at', d.dayAt))}${group(pick('dayNight.night', 'Night', d.night), time('dayNight.nightAt', 'Starts at', d.nightAt))}${action('data-daynight', busy ? 'Preparing…' : go, busy)}`,
+        modes: () => `${group(pick('modes.work', 'Work', m.work), pick('modes.free', 'Free Time', m.free))}${group(choice('modes.timed', 'Switch', m.timed ? 1 : 0, [[1, 'By Time'], [0, 'By Hand']]), ...(m.timed ? [time('modes.from', 'Work from', m.from), time('modes.to', 'Until', m.to), `<div class="row days" role="group" aria-label="Work days">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((n, i) => `<button data-day="${i}" aria-pressed="${m.days.includes(i)}" aria-label="${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][i]}">${n}</button>`).join('')}</div>`] : []), toggle('modes.gadgets', 'Their Gadgets Too', m.gadgets, 'Otherwise only the colors change'))}
+          ${on ? `<button class="plain wide" data-switch-mode>Switch to ${S.mode === 'work' ? 'Free Time' : 'Work'} Now</button>` : ''}${on ? '<p class="note">One click also switches it in the side panel, the island and the menu bar.</p>' : ''}${action('data-modes', busy ? 'Preparing…' : go, busy)}` }[now]();
+      return `<h1>Automatic</h1><p class="lead">What may change your background. Only one is ever on, so they never get in each other’s way.</p>${group(...Object.entries(OWNERS).map(([id, [name, note]]) => `<div class="row workspace"><button class="pickrow" data-auto="${id}" aria-pressed="${id === now}"><b>${name}</b><small>${note}</small></button>${S.auto === id ? `<span class="is-on">${icon('check', 15)}On</span>` : ''}</div>`))}${more}`;
+    },
+    saved() {
+      const now = S.saved.find(b => b.id === savedId);
+      return `<h1>My Backgrounds</h1><p class="lead">${S.saved.length ? 'Everything you kept, in one place.' : 'Nothing here yet. Press Keep This One under Background, and it waits here.'}</p>
+        ${now ? `<button class="plain wide" data-drop-bg="${esc(now.id)}">Remove It from Here</button>` : ''}${S.saved.length > 1 ? group(goRow('daynight', 'Change Them in Turn', 'Every hour or every day')) : ''}${now ? action('data-set-saved', busy ? 'Setting…' : 'Set Background', busy) : ''}`;
+    },
+    keys() {
+      const mod = S.windowModifier === 'ctrl-opt-cmd' ? '⌃⌥⌘' : '⌃⌥', line = (id, name, note = '') => `<div class="row"><span>${name}${note ? `<small>${note}</small>` : ''}</span>${keyButton(id)}</div>`;
+      return `<h1>Shortcuts</h1><p class="lead">Only the first three are worth remembering. Everything else is in the side panel and the island.</p>
+        ${group(line('panel', 'Side Panel and Search'), `<div class="row"><span>Snap a Window<small>Press again for other sizes</small></span><output class="keycaps">${S.windowKeys ? `${mod} arrows` : 'Off'}</output></div>`, line('island', 'Island', 'Or just move the pointer into the camera'))}
+        <h2>Only if You Want Them</h2>${group(line('focus', 'Focus'), line('hideOthers', 'Hide Other Apps'), line('clean', 'Clean Desktop'), line('color', 'Pick a Color'), line('break', 'Take a Break'), line('standBy', 'Stand By'), toggle('windowLetters', 'Letters for More Layouts', S.windowLetters, `Such as ${mod} U for the top left`))}<p class="note">Click one, then press the keys. Delete clears it.</p>`;
     },
     island() {
       const a = S.island.alerts, i = S.island, notch = Sill.screens.some(s => s.notch), about = { all: 'Drag its tiles to arrange them, and add more below.', panel: 'A panel holds only what one job needs. Arrange it the same way.', app: 'The whole island belongs to one app. Pick it below, and choose its buttons under Apps.' };
       return `<h1>Island</h1><p class="lead">Move the pointer ${notch ? 'into the camera notch' : 'to the top middle of the screen'} and it opens. ${about[i.show]}</p>
-        ${group(choice('island.show', 'Shows', i.show, [['all', 'Everything'], ['panel', 'Panel'], ['app', 'App']]), i.show === 'panel' ? row('Panel', `<select class="field" data-set="island.panel">${Object.entries(Island.PANELS).map(([id, p]) => `<option value="${id}"${id === i.panel ? ' selected' : ''}>${p.name}</option>`).join('')}</select>`) : '', i.show === 'panel' && i.panels[i.panel] ? '<div class="row"><span>Your Changes</span><button class="plain" data-panel-reset>Start Over</button></div>' : '', toggle('island.search', 'Search Bar', i.search, 'Always in the same place'))}
+        ${group(choice('island.show', 'Shows', i.show, [['all', 'Everything'], ['panel', 'Panel'], ['app', 'App']]), i.show === 'panel' ? row('Panel', `<select class="field" data-set="island.panel">${Object.entries(Island.PANELS).map(([id, p]) => `<option value="${id}"${id === i.panel ? ' selected' : ''}>${p.name}</option>`).join('')}</select>`) : '', i.show === 'panel' && i.panels[i.panel] ? '<div class="row"><span>Your Changes</span><button class="plain" data-panel-reset>Start Over</button></div>' : '', toggle('island.tabs', 'Tabs', i.tabs, 'Music, Claude, study and more, one click away'), toggle('island.search', 'Search Bar', i.search, 'Always in the same place'))}
         ${group(toggle('island.on', notch ? 'Open at the Notch' : 'Open at the Top Edge', S.island.on), choice('island.wait', 'Opens', S.island.wait, [['quick', 'At Once'], ['slow', 'After a Rest']]), `<div class="row"><span>Shortcut</span>${keyButton('island')}</div>`)}
-        <h2>While Closed</h2>${group(toggle('island.beside', 'Music beside the Notch', i.beside, 'Hides for full screen and LyricBar’s top bar'), toggle('island.keys', 'Volume and Brightness', i.keys, Sill.mac.windowsAllowed ? 'In the notch when you press the keys' : 'Needs Accessibility, on the Home page'))}
+        <h2>While Closed</h2>${group(toggle('island.beside', 'Music beside the Notch', i.beside, 'Hides for full screen and LyricBar’s top bar'), toggle('island.live.timer', 'Timer', i.live.timer, 'The time that is left'), toggle('island.live.event', 'Next Event', i.live.event, 'From fifteen minutes before'), toggle('island.live.focus', 'Focus', i.live.focus, 'Minutes left'), toggle('island.keys', 'Volume and Brightness', i.keys, Sill.mac.windowsAllowed ? 'In the notch when you press the keys' : 'Needs Accessibility, on the Home page'))}
         ${i.show === 'app' ? '' : `<h2>Add an App, Website or Shortcut</h2><div class="group"><div class="row find"><div><input id="tileWords" type="text" value="${esc(tileWords)}" placeholder="LINE, Notes, example.com" aria-label="Find an app or type an address" autocomplete="off" spellcheck="false"></div></div><div id="tileFound">${foundList()}</div><div class="row"><span>Folder</span><button class="plain" data-tile-folder>Choose…</button></div></div>`}
         <h2>Alerts</h2>${group(toggle('alert:badges', 'New Messages', a.badges, Sill.mac.windowsAllowed ? 'From the numbers on Dock icons' : 'Needs Accessibility, on the Home page'), toggle('alert:events', 'Upcoming Events', a.events, 'Ten minutes before'), toggle('alert:power', 'Battery and Charging', a.power), toggle('alert:music', 'Song Changes', a.music))}
         <p class="note">macOS keeps the text of other apps’ notifications private, so Sill shows how many are new.</p>${action('data-island', 'Open the Island')}`;
@@ -527,10 +529,16 @@
       return `<h1>Restore Mac</h1><p class="lead">Returns the Dock, Finder, colors, app icons and background to how they were before Sill, and hides the gadgets. Notes, to-dos and saved looks stay.</p>${action('data-restore', Sill.mac.canRestore ? 'Restore Mac' : 'Nothing to Restore', !Sill.mac.canRestore)}`;
     },
   };
+  /// What matching would do, drawn small on Home.
+  async function trio() {
+    const other = lookId !== (S.look || 'sea'), bg = other ? currentLook().background : bgNow(), color = Match.backgroundColor(bg), box = $('#inspector');
+    await Match.folderBase().catch(() => {}); const f = $('[data-folder-mini]', box); if (f) { const was = S.tint.color; S.tint.color = ''; const c = Match.folderColor(bg); S.tint.color = was; Match.drawFolder(f, c, S.tint.mark); }
+    for (const n of $$('[data-tinted]', box)) { const image = await source(n.dataset.tinted); if (image && n.isConnected) n.style.backgroundImage = `url(${S.icons.tone === 'clear' ? Paint.clear(image, 'dark', 128).toDataURL() : Paint.app(image, color, S.icons.tone === 'light' ? 'light' : 'dark', 128).toDataURL()})`; }
+  }
   function controls() {
     const box = $('#inspector'), html = tabs() + inspect[section](), active = document.activeElement, key = active?.dataset?.set, value = active?.value, typing = active?.matches?.('input[type=text]') && box.contains(active);
     if (box._html === html || typing) return;
-    const top = box.scrollTop; box._html = html; box.innerHTML = html; box.scrollTop = top;
+    const top = box.scrollTop; box._html = html; box.innerHTML = html; box.scrollTop = top; if (section === 'home') trio();
     // Keep the keyboard where it was after a redraw.
     if (key) $$('[data-set]', box).find(e => e.dataset.set === key && (e.type !== 'radio' || e.value === value))?.focus({ preventScroll: true });
   }
@@ -551,17 +559,22 @@
 
   // ---- Doing things ----
   const drawImages = async bg => Studio.images(bg);
-  async function sendBackground(bg) { await Studio.setBackground(bg); draft = copy(bg); await followIcons(); }
+  async function setOnly(bg) { await Studio.setBackground(bg); draft = copy(bg); await follow(); }
+  async function sendBackground(bg) { await byHand(); await setOnly(bg); }
   async function working(run) {
     if (busy) return; busy = true; controls(); await new Promise(r => setTimeout(r, 30));
     await attempt(run); busy = false; all();
   }
-  async function useLook() { await Studio.apply(lookId, include); if (include.background) { draft = copy(currentLook().background); await followIcons(); } }
-  async function startDayNight() {
-    const phase = async part => { const l = copy(chosenLook(part)); return { images: await drawImages(l.background), look: S.dayNight[part], background: l.background, style: l.style, mac: l.mac }; };
-    const { dayAt, nightAt } = S.dayNight; if (!dayAt || !nightAt || dayAt === nightAt) throw new Error('Choose two different times');
-    await Sill.call('dayNight', { on: true, dayAt, nightAt, day: await phase('day'), night: await phase('night') });
-    Sill.patch({ dayNight: { ...S.dayNight, on: true } });
+  async function useOnly() { const bg = currentLook().background; await Studio.ready(bg); if (include.background) await byHand(); await Studio.apply(lookId, include); if (include.background) draft = copy(bg); }
+  async function useLook() { await useOnly(); if (include.background) await follow(); }
+  async function startPair(kind) {
+    const m = S.modes, work = kind === 'modes', [x, y] = work ? [m.work, m.free] : [S.dayNight.day, S.dayNight.night], ids = [allLooks()[x] ? x : 'dunes', allLooks()[y] ? y : 'sea'];
+    const part = async id => { const l = copy(allLooks()[id]), p = parts(l); await Studio.ready(l.background); return { images: Studio.images(l.background), look: id, background: l.background, style: l.style, mac: l.mac, ...(work && m.gadgets ? { gadgets: p.gadgets, positions: p.positions, clock: { ...S.clock, kind: l.clock } } : {}) }; };
+    const timed = !work || !!m.timed, [dayAt, nightAt] = work ? [m.from, m.to] : [S.dayNight.dayAt, S.dayNight.nightAt];
+    if (timed && (!dayAt || !nightAt || dayAt === nightAt)) throw new Error('Choose two different times'); if (timed && work && !m.days.length) throw new Error('Choose at least one day for work');
+    const [first, second] = [await part(ids[0]), await part(ids[1])];
+    await Sill.call('dayNight', { on: true, kind, timed, dayAt, nightAt, days: m.days, ...(work ? { work: first, free: second } : { day: first, night: second }) });
+    if (!work) await Sill.patch({ dayNight: { ...S.dayNight, on: true } }); toast(work ? 'Work and free time each have their look now' : 'Day and night each have their look now');
   }
 
   let macTimer;
@@ -580,6 +593,10 @@
     if (id === 'app.glow' || id === 'app.color' || id === 'app.show') { if (final) setApp({ [b]: raw }); return; }
     if (a === 'way') { way = { ...way, [b]: number }; plan = null; if (final) scan(); return; }
     if (id === 'order') { order = raw; return; }
+    if (id.startsWith('island.live.')) { Sill.patch({ island: { ...S.island, live: { ...S.island.live, [id.slice(12)]: raw } } }); return; }
+    if (id.startsWith('place:')) { const p = id.slice(6), places = S.tint.places.filter(x => x !== p); Sill.patch({ tint: { ...S.tint, places: raw ? [...places, p] : places } }); return; }
+    if (id === 'follow') { Sill.patch({ icons: { ...S.icons, match: raw, ...(raw ? { color: '', tone: S.icons.tone === 'own' ? 'dark' : S.icons.tone } : {}) }, tint: { ...S.tint, match: raw, ...(raw ? { color: '' } : {}) } }); return; }
+    if (id === 'weekly.on' && raw) attempt(() => Sill.call('tidyPlan', S.weekly));
     if (id === 'icons.scope' && raw === 'some') Object.assign(S.icons, { tone: S.icons.tone === 'light' ? 'light' : 'dark' });
     if (id === 'island.show' && raw === 'app' && !S.island.app) { Sill.patch({ island: { ...S.island, show: 'app', app: appsHere()[Sill.lyricBar ? 1 : 0] } }); return; }
     if (id.startsWith('alert:')) { Sill.patch({ island: { ...S.island, alerts: { ...S.island.alerts, [id.slice(6)]: raw } } }); return; }
@@ -603,14 +620,15 @@
     if (t.id === 'homeWords') { words = t.value; $('#homeFound').innerHTML = hitList(); return; }
     if (t.id === 'menuWords') { menuWords = t.value; $('#menuFound').innerHTML = menuList(); return; }
     if (t.id === 'tileWords') { tileWords = t.value; $('#tileFound').innerHTML = foundList(); return; }
-    if ('folderPick' in t.dataset) { folder.color = t.value; drawFolder(); return; }
-    if ('folderMark' in t.dataset) { folder.mark = [...t.value.trim()].slice(0, 2).join(''); drawFolder(); return; }
+    if ('folderPick' in t.dataset) { S.tint.color = t.value; drawFolder(); return; }
+    if ('folderMark' in t.dataset) { S.tint.mark = [...t.value.trim()].slice(0, 2).join(''); drawFolder(); return; }
     if (t.dataset.color != null) { draft.colors = draft.colors.with(+t.dataset.color, t.value); stage(); return; }
     if (t.type === 'range') { t.style.setProperty('--fill', (t.value - t.min) / (t.max - t.min)); $('output', t.parentElement).textContent = +t.max > 2 ? t.value : percent(+t.value); set(t.dataset.set, t.value, false); }
     else if (t.type === 'color') set(t.dataset.set, t.value, false);
   });
   document.addEventListener('change', e => {
     const t = e.target; if (t.dataset.color != null) { strip(); controls(); return; }
+    if ('folderPick' in t.dataset || 'folderMark' in t.dataset) { Sill.patch({ tint: { ...S.tint } }); return; }
     if (t.dataset.set) { set(t.dataset.set, t.type === 'checkbox' ? t.checked : t.value, true); all(); }
   });
   document.addEventListener('submit', async e => {
@@ -683,17 +701,28 @@
     else if (d.look) { lookId = d.look; all(); }
     else if ('use' in d) working(useLook);
     else if ('forget' in d) { const id = lookId; lookId = 'sea'; await Sill.patch({ myLooks: S.myLooks.filter(l => l.id !== id) }); all(); }
-    else if (d.kind) { const k = Backgrounds.kinds[d.kind]; draft = { ...draft, kind: d.kind, colors: d.kind === 'photo' ? Backgrounds.photoColors() : [...k.palettes[0]], seed: k.seed, grain: draft.grain }; all(); }
-    else if ('photo' in d) { const data = await attempt(() => Sill.call('pickPhoto')); if (data && await Backgrounds.setPhoto(data)) { thumbs.clear(); painted = ''; draft = { ...draft, kind: 'photo', colors: Backgrounds.photoColors(), grain: 0, seed: Date.now() % 1e6 }; all(); } }
+    else if (d.kind) { const k = Backgrounds.kinds[d.kind]; draft = { ...draft, kind: d.kind, photo: d.kind === 'photo' ? lastPhoto : undefined, colors: d.kind === 'photo' ? Backgrounds.photoColors(false, lastPhoto) : [...k.palettes[0]], seed: k.seed, grain: draft.grain }; all(); }
+    else if ('photo' in d) { const got = await attempt(() => Sill.call('pickPhoto')); if (got && await Backgrounds.setPhoto(got.data, false, got.id)) { lastPhoto = got.id; draft = { ...draft, kind: 'photo', photo: got.id, colors: Backgrounds.photoColors(false, got.id), grain: 0, seed: Date.now() % 1e6 }; all(); } }
     else if (d.palette) { draft.colors = [...Backgrounds.kinds[draft.kind].palettes[d.palette]]; all(); }
     else if ('borrow' in d) { const data = await attempt(() => Sill.call('pickColors')); if (data) await attempt(async () => { draft.colors = await Backgrounds.borrow(data, draft.kind); all(); }); }
     else if ('shuffle' in d) { draft.seed = 1 + Math.floor(Math.random() * 1e6); all(); }
     else if ('setbg' in d) working(() => sendBackground(copy(draft)));
-    else if (d.folderColor) { folder.color = d.folderColor; all(); }
-    else if ('folderApply' in d) { const big = document.createElement('canvas'); big.width = big.height = 512; tint(big, folder.color, folder.mark); const n = await attempt(() => Sill.call('setFolderIcons', { data: big.toDataURL().split(',')[1] })); if (n) toast(n === 1 ? 'Folder updated' : `${n} folders updated`); }
-    else if ('folderReset' in d) { const n = await attempt(() => Sill.call('resetFolderIcons')); if (n) toast(n === 1 ? 'Folder restored' : `${n} folders restored`); }
-    else if ('daynight' in d) working(startDayNight);
-    else if ('daynightOff' in d) { await attempt(() => Sill.call('dayNight', { on: false })); Sill.patch({ dayNight: { ...S.dayNight, on: false } }); }
+    else if (d.folderColor) Sill.patch({ tint: { ...S.tint, color: d.folderColor } });
+    else if ('folderAuto' in d) Sill.patch({ tint: { ...S.tint, color: '' } });
+    else if ('folderApply' in d) { const n = await attempt(async () => Sill.call('setFolderIcons', { data: await Match.folderData(folderColor(), S.tint.mark) })); if (n) toast(n === 1 ? 'Folder updated' : `${n} folders updated`); }
+    else if ('folderMatch' in d) { folderWork = 'Coloring…'; controls(); const n = await attempt(() => asOne(() => Match.folders(bgNow()))); folderWork = ''; if (n != null) toast(n ? n === 1 ? '1 folder has its new color' : `${n} folders have their new color` : 'There are no folders there to color'); all(); }
+    else if ('folderClear' in d) { const n = await attempt(() => Sill.call('clearFolders')); if (n != null) toast(n === 1 ? 'The folder is as it was' : `${n} folders are as they were`); }
+    else if ('daynight' in d) working(() => startPair('daynight'));
+    else if ('modes' in d) working(() => startPair('modes'));
+    else if ('switchMode' in d) attempt(() => Sill.call('switchMode'));
+    else if (d.day) { const on = S.modes.days.includes(+d.day); Sill.patch({ modes: { ...S.modes, days: on ? S.modes.days.filter(x => x !== +d.day) : [...S.modes.days, +d.day].sort() } }); }
+    else if (d.auto) { autoPick = d.auto; if (['me', 'fresh'].includes(d.auto) || (d.auto === 'rotate' && S.saved.length > 1)) { if (d.auto === 'fresh' && S.background?.kind === 'photo') { toast('A picture has no variations. Choose a drawn background first'); all(); return; } if (d.auto !== 'me' && S.fresh === 'off') Sill.patch({ fresh: 'day' }); await attempt(() => Sill.call('backdrop', { owner: d.auto })); } all(); }
+    else if (d.saved) { savedId = d.saved; all(); }
+    else if ('keepBg' in d) { if (kept(draft)) { go('saved'); return; } if (S.saved.length >= 40) { toast('Forty is the most. Remove one first'); return; } savedId = `b${Date.now().toString(36)}`; const name = Backgrounds.kinds[draft.kind].name, n = S.saved.filter(b => b.name.startsWith(name)).length; await Sill.patch({ saved: [...S.saved, { id: savedId, name: n ? `${name} ${n + 1}` : name, background: copy(draft) }] }); toast('Kept under Saved'); all(); }
+    else if (d.dropBg) { const at = S.saved.findIndex(b => b.id === d.dropBg), saved = S.saved.filter(b => b.id !== d.dropBg); savedId = saved[Math.min(at, saved.length - 1)]?.id || ''; await Sill.patch({ saved }); if (S.auto === 'rotate' && saved.length < 2) { await Sill.call('backdrop', { owner: 'me' }); autoPick = 'me'; } all(); }
+    else if ('setSaved' in d) working(async () => { const b = S.saved.find(b => b.id === savedId); if (!b) return; draft = copy(b.background); S.auto === 'rotate' ? await setOnly(draft) : await sendBackground(draft); });
+    else if ('everything' in d) working(() => matchAll(lookId !== (S.look || 'sea') ? useOnly : null));
+    else if ('unmatch' in d) working(async () => { const ok = await asOne(Match.undo); if (S.background) draft = copy(S.background); lookId = S.look || 'sea'; autoPick = S.auto; toast(ok ? 'Background, icons and folders are as they were' : 'There is nothing to undo'); });
     else if ('frame' in d) { if (await attempt(() => Sill.call('pickFrame'))) { await Gadgets.loadFrame(); Sill.patch({ frame: Date.now() }); } }
     else if (d.dropCity) Sill.patch({ world: S.world.filter((_, i) => i !== +d.dropCity) });
     else if (d.dropHabit) { await Sill.patch({ habits: S.habits.filter((_, i) => i !== +d.dropHabit) }); all(); }
@@ -762,7 +791,7 @@
 
   // Command Z steps back through changes, except while typing.
   const past = [], patch = Sill.patch; let undoing = false;
-  Sill.patch = changes => { if (!undoing) { past.push(Object.fromEntries(Object.keys(changes).map(k => [k, copy(S[k] ?? null)]))); if (past.length > 60) past.shift(); } return patch(changes); };
+  Sill.patch = changes => { if (!undoing && !inner) { past.push(Object.fromEntries(Object.keys(changes).map(k => [k, copy(S[k] ?? null)]))); if (past.length > 60) past.shift(); } return patch(changes); };
   document.addEventListener('keydown', e => {
     if (e.metaKey && !e.shiftKey && e.key === 'z' && !e.target.matches('input[type=text]')) {
       e.preventDefault(); const last = past.pop(); if (!last) return;
@@ -776,19 +805,20 @@
   $('#inspector').addEventListener('pointerover', e => { const w = e.target.closest('[data-arrangement]'); if (w && w.dataset.arrangement !== arrangement) { arrangement = w.dataset.arrangement; stage(); } });
   let could = Sill.mac.windowsAllowed;
   Sill.on('mac', mac => { if (mac.windowsAllowed && !could) { toast('Sill can move windows now'); if (inApps()) loadMenus(); } could = mac.windowsAllowed; });
-  Sill.on('state', all); Sill.on('icons', () => { dockPictures.clear(); if (section !== 'icons') { $('#strip')._html = ''; const x = $('.extras'); if (x) x._html = ''; all(); } }); Sill.on('dock', all);
+  Sill.on('state', c => { if (c.auto && !busy) autoPick = c.auto; if (c.background && !busy && section !== 'background') draft = copy(c.background); if (c.look && !busy && section !== 'looks' && section !== 'home') lookId = c.look; all(); });
+  Sill.on('letgo', async () => { toast('You chose another background in System Settings, so Sill leaves it alone'); if (await Backgrounds.setPhoto(await Sill.call('currentPicture').catch(() => null), true)) mine = { kind: 'desktop', colors: Backgrounds.photoColors(true), seed: Date.now() % 1e6, dim: 0, blur: 0, grain: 0 }; all(); }); Sill.on('icons', () => { dockPictures.clear(); if (section !== 'icons') { $('#strip')._html = ''; const x = $('.extras'); if (x) x._html = ''; all(); } }); Sill.on('dock', all);
   Sill.on('claude', () => { if (section === 'home') { if (!document.activeElement?.matches('input[type=text]')) controls(); } if (inApps() || section === 'island') { stage(); if (inApps()) strip(); if (inApps() && !document.activeElement?.matches('input[type=text]')) controls(); } }); Sill.on('mac', all); Sill.on('screens', all);
   new ResizeObserver(stage).observe($('#stageArea'));
   const playing = () => S.gadgets.music.on ? Gadgets.loadTrack().catch(() => {}) : null;
   setInterval(async () => { if (document.hidden) return; await playing(); stage(); if (section === 'focus') loadRunning(); }, 5000);
   await document.fonts.ready;
   document.body.dataset.section = section; document.body.dataset.sections = Object.keys(SECTIONS).join(); nav(); all();
-  if (S.seen !== '3.0') {
+  if (S.seen !== '3.1') {
     const first = !Object.keys(Sill.saved).length;
     const lines = first ? [['looks', 'Start with a look', 'It changes the background, gadgets and colors together.'], ['island', 'Move the pointer into the camera', 'The island has music, timers, your apps and more.'], ['appicons', 'Match your app icons', 'In the color of your background, all of them or only some.'], ['restore', 'Changed your mind?', 'Restore, under Mac, puts your original settings back.']]
-      : [['island', 'Now over full-screen apps too', 'The island, the glow and the side panel are on every screen.'], ['claude', 'Claude beside the camera', 'Working, done or needs you, with your real 5-hour and weekly limits.'], ['appicons', 'App icons that match', 'Every app, or only the ones you tick, in your background’s color.'], ['files', 'Get organized', 'Tidy Desktop and Downloads, arrange the Dock, and group your apps.']];
-    const box = $('#news'); box.innerHTML = `<h1>${first ? 'Welcome to Sill' : 'New in Sill 3.0'}</h1><ul>${lines.map(([g, title, text]) => `<li>${icon(g, 22)}<div><b>${title}</b><p>${text}</p></div></li>`).join('')}</ul><form method="dialog"><button class="main">${first ? 'Choose a Look' : 'Continue'}</button></form>`;
-    box.addEventListener('close', () => Sill.patch({ seen: '3.0' })); box.showModal();
+      : [['looks', 'Match everything', 'One button for background, icons and folders, and one Undo.'], ['daynight', 'Work and free time', 'A look for each, by time or with one click.'], ['files', 'Downloads tidy themselves', 'Once a week, if you turn it on under Organize.'], ['panel', 'Less to remember', 'Three shortcuts. The letters for window layouts are off, and wait under Mac, Shortcuts.']];
+    const box = $('#news'); box.innerHTML = `<h1>${first ? 'Welcome to Sill' : 'New in Sill 3.1'}</h1><ul>${lines.map(([g, title, text]) => `<li>${icon(g, 22)}<div><b>${title}</b><p>${text}</p></div></li>`).join('')}</ul><form method="dialog"><button class="main">${first ? 'Choose a Look' : 'Continue'}</button></form>`;
+    box.addEventListener('close', () => Sill.patch({ seen: '3.1' })); box.showModal();
   } guessCity().then(weather);
   Gadgets.loadStats().then(stage).catch(() => {});
   // Opened with --look: apply it straight away.

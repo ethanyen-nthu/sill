@@ -112,7 +112,36 @@ final class Island: NSObject, NSWindowDelegate {
 
     private var lives: [String: String] = [:]
     /// What Claude is doing, beside the closed notch. A song gives way to it.
-    private var liveNow: String? { lives["try"] ?? lives["claude"] }
+    private var liveNow: String? { Island.pressing(lives) }
+
+    /// One thing at a time: whatever needs someone first, then what is counting down, then what is only good to know.
+    static func pressing(_ lives: [String: String]) -> String? {
+        if let tried = lives["try"] { return tried }
+        let claude = lives["claude"]
+        if let claude, claude != "working" { return claude }
+        return lives["timer"] ?? claude ?? lives["event"] ?? lives["focus"]
+    }
+
+    private static func showsLive(_ what: String) -> Bool { (settings["live"] as? [String: Any])?[what] as? Bool ?? true }
+    private var soon: (start: Date, title: String)?
+
+    /// Timer, next event and focus. Called every few seconds and whenever one of them changes.
+    func tell() {
+        let end = ((Store.shared.dict("timer")["end"] as? NSNumber)?.doubleValue).map { Date(timeIntervalSince1970: $0 / 1000) }
+        let before = liveNow
+        lives["timer"] = Island.showsLive("timer") && (end ?? .distantPast) > Date() ? "timer" : nil
+        lives["focus"] = Island.showsLive("focus") && Focus.on && Focus.ends != nil ? "focus" : nil
+        let minutes = soon.map { $0.start.timeIntervalSinceNow / 60 } ?? -1
+        lives["event"] = Island.showsLive("event") && minutes > 0 && minutes <= 15 ? "event" : nil
+        if liveNow != before { liveChanged() }
+    }
+    private func beside(_ live: String) -> String {
+        switch live {
+        case "event": return "\(max(1, Int((soon?.start.timeIntervalSinceNow ?? 60) / 60 + 0.5)))m"
+        case "focus": return "\(max(1, Int((Focus.ends?.timeIntervalSinceNow ?? 60) / 60 + 0.5)))m"
+        default: return Claude.used
+        }
+    }
 
     func live(_ source: String, _ state: String?) {
         guard lives[source] != state else { return }
@@ -189,7 +218,17 @@ final class Island: NSObject, NSWindowDelegate {
         if !pressed { dragSeen = board.changeCount }
         let files = pressed && board.changeCount != dragSeen && board.types?.contains(.fileURL) == true
         near = door.contains(mouse) && (!pressed || files) ? near + 1 : 0
-        if near == Island.patience(Island.settings["wait"] as? String) { show(forFiles: files) }
+        if near == Island.patience(Island.settings["wait"] as? String) { show(forFiles: files, tab: tab(at: mouse, screen)) }
+    }
+
+    /// Opened from the small icon beside the camera, it starts with what that icon is about.
+    private func tab(at mouse: NSPoint, _ screen: NSScreen) -> String {
+        guard ears, !Island.door(frame: screen.frame, notch: Island.notch(of: screen)).contains(mouse) else { return "" }
+        switch liveNow {
+        case "working", "done", "asking", "stopped": return "claude"
+        case nil: return "music"
+        default: return ""
+        }
     }
 
     /// How long the pointer rests on the notch first, in steps of 0.08 s.
@@ -200,7 +239,7 @@ final class Island: NSObject, NSWindowDelegate {
 
     func toggle() { if showing { hide() } else { show(byKey: true) } }
 
-    func show(byKey: Bool = false, forFiles: Bool = false) {
+    func show(byKey: Bool = false, forFiles: Bool = false, tab: String = "") {
         guard mode != .open, !Breaks.showing, !StandBy.showing else { return }
         mode = .open
         Pointer.hurry("island", true)
@@ -220,7 +259,7 @@ final class Island: NSObject, NSWindowDelegate {
         ClaudeUsage.refresh(after: 60)
         host.send("badges", Badges.latest)
         under = covered
-        host.send("island", shape.merging(["mode": "open", "focus": byKey, "covered": under, "front": front, "frontName": Tiler.lastApp?.localizedName ?? ""]) { $1 })
+        host.send("island", shape.merging(["mode": "open", "focus": byKey, "covered": under, "tab": tab, "front": front, "frontName": Tiler.lastApp?.localizedName ?? ""]) { $1 })
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
     }
 
@@ -244,7 +283,7 @@ final class Island: NSObject, NSWindowDelegate {
         host.view.dragFile = nil
         if before == .open {
             Claude.seen()
-            for source in glows.keys where source.hasPrefix("news ") { glows[source] = nil }
+            for source in glows.keys where source.hasPrefix("news ") || source == "timer" { glows[source] = nil }
             host.send("glow", ["color": shining ?? ""])
         }
         host.send("island", ["mode": "away"])
@@ -277,7 +316,7 @@ final class Island: NSObject, NSWindowDelegate {
     private func rest() {
         ears = wantsEars
         // Under another app's strip there is no room beside the camera, so what Claude does shows just below it.
-        let strip = covered, below = strip && liveNow != nil
+        let strip = covered, below = strip && liveNow != nil && liveNow != "focus"
         guard shining != nil || ears || below, let screen, !Breaks.showing, !StandBy.showing else { ears = false; window.orderOut(nil); return }
         window.ignoresMouseEvents = true
         window.level = Island.high
@@ -285,7 +324,7 @@ final class Island: NSObject, NSWindowDelegate {
         place(NSSize(width: (notch?.width ?? 180) + 160 + (ears ? Island.ear * 2 : 0), height: (notch?.height ?? 4) + 60))
         window.alphaValue = 1
         window.orderFrontRegardless()
-        host.send("island", shape.merging(["mode": "rest", "covered": strip, "ear": ears ? Double(Island.ear) : 0, "live": ears || below ? liveNow ?? "" : "", "below": below, "used": Claude.used]) { $1 })
+        host.send("island", shape.merging(["mode": "rest", "covered": strip, "ear": ears ? Double(Island.ear) : 0, "live": ears || below ? liveNow ?? "" : "", "below": below, "used": beside(liveNow ?? "")]) { $1 })
     }
 
     /// The page knows how tall its tiles are.
@@ -381,6 +420,11 @@ final class Island: NSObject, NSWindowDelegate {
         beats += 1
         if Island.settings["beside"] as? Bool ?? true { listen() } else { rested() }
         MediaKeys.sync()
+        if beats % 6 == 1, Island.showsLive("event"), Agenda.allowed {
+            let next = (Agenda.read()["items"] as? [[String: Any]] ?? []).first { !($0["allDay"] as? Bool ?? false) && ($0["start"] as? Double ?? 0) / 1000 > Date().timeIntervalSince1970 }
+            soon = next.map { (Date(timeIntervalSince1970: ($0["start"] as? Double ?? 0) / 1000), $0["title"] as? String ?? "") }
+        }
+        tell()
         if Island.wants("badges") || mode == .open || (Store.shared.dict("apps").values.contains { ($0 as? [String: Any])?["glow"] as? Bool ?? false }) {
             let before = Badges.latest, now = Badges.read()
             if now != before {

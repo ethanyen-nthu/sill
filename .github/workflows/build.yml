@@ -45,10 +45,10 @@ jobs:
           mkdir -p shots
           # A test Mac has nothing open, and dimming needs a window to sit behind.
           open -a TextEdit README.md && sleep 5
-          build/Sill.app/Contents/MacOS/Sill --selftest "$PWD/shots" || { cat shots/report.txt; exit 1; }
+          SILL_REAL=1 build/Sill.app/Contents/MacOS/Sill --selftest "$PWD/shots" || { cat shots/report.txt; exit 1; }
           cat shots/report.txt
-          rm -rf shots/Data shots/Desk
-        timeout-minutes: 6
+          rm -rf shots/Data shots/Desk shots/Home
+        timeout-minutes: 9
       - name: Package
         run: |
           ditto -c -k --keepParent build/Sill.app Sill.zip

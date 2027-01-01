@@ -32,7 +32,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         island = Island()
         desk?.sync()
         reloadHotkeys()
+        Backdrop.start()
         DayNight.start()
+        Wallpaper.start()
+        Wallpaper.tidyPhotos()
+        Tidy.start()
         Clipboard.sync()
         Focus.start()
         Breaks.sync()
@@ -71,7 +75,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func snapshot() -> [String: Any] {
         var state = Store.shared.state
         state.removeValue(forKey: "originals")
-        for key in ["freshened", "backgroundFiles", "schedule", "phase", "tidied", "tidiedFolders"] { state.removeValue(forKey: key) }
+        for key in ["freshened", "backgroundFiles", "schedule", "phase", "tidied", "tidiedFolders", "tidiedAt", "beforeMatch"] { state.removeValue(forKey: key) }
         let screens = NSScreen.screens.map { screen -> [String: Any] in
             ["notch": Double(Island.notch(of: screen)?.width ?? 0), "id": screen.idString, "width": Double(screen.frame.width), "height": Double(screen.frame.height),
              "scale": Double(screen.backingScaleFactor), "name": screen.localizedName,
@@ -91,6 +95,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mac["loginItem"] = SMAppService.mainApp.status == .enabled
         mac["windowsAllowed"] = Tiler.allowed
         mac["canTintAll"] = Icons.canTintAll
+        mac["canUnmatch"] = Store.shared.state["beforeMatch"] is [String: Any]
         mac["canRestore"] = Store.shared.state["originals"] != nil
         return mac
     }
@@ -100,7 +105,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Store.shared.patch(changes)
         if changes["claude"] != nil { ClaudeApp.sync(); ClaudeUsage.sync(Claude.connected || ClaudeApp.wanted); Claude.settingsChanged() }
         if changes["makeRoom"] != nil || changes["gadgets"] != nil || changes["positions"] != nil || changes["gadgetsHidden"] != nil { desk?.sync() }
-        if ["panelKey", "windowKeys", "windowModifier", "keys", "workspaces"].contains(where: { changes[$0] != nil }) { reloadHotkeys() }
+        if ["panelKey", "windowKeys", "windowLetters", "windowModifier", "keys", "workspaces"].contains(where: { changes[$0] != nil }) { reloadHotkeys() }
         if changes["clipboard"] != nil { Clipboard.sync() }
         if changes["focus"] != nil { Focus.settingsChanged() }
         if changes["breaks"] != nil { Breaks.sync() }
@@ -152,13 +157,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func setTimer(minutes: Double?) {
         chime?.invalidate()
         chime = nil
+        defer { island?.tell() }
         guard let minutes, minutes > 0, minutes <= 600 else { change(["timer": NSNull()]); return }
+        island?.glow("timer", nil)
         let end = Date().addingTimeInterval(minutes * 60)
         change(["timer": ["end": end.timeIntervalSince1970 * 1000, "minutes": minutes]])
         let timer = Timer(fire: end, interval: 0, repeats: false) { _ in
             MainActor.assumeIsolated {
                 NSSound(named: "Glass")?.play()
                 App.shared.change(["timer": NSNull()])
+                App.shared.island?.tell()
+                // Until someone looks.
+                App.shared.island?.glow("timer", "#ffd60a")
                 App.shared.island?.notice("timer", "Your \(Int(minutes)) minutes are up")
             }
         }
@@ -182,7 +192,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func screensChanged(_ note: Notification) {
         desk?.layout()
-        Wallpaper.spaceChanged()
+        Wallpaper.screensChanged()
         settings?.send("screens", snapshot()["screens"] ?? [])
     }
 
@@ -231,6 +241,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func openLooks() { open("https://github.com/ethanyen-nthu/sill/tree/main/looks") }
     private func open(_ address: String) { if let url = URL(string: address) { NSWorkspace.shared.open(url) } }
 
+    @objc private func switchMode() { do { try DayNight.switchOver(to: nil) } catch { island?.notice("daynight", error.localizedDescription) } }
+    @objc private func newBackground() { Studio.once("fresh") }
     @objc private func toggleFocus() { Focus.set(!Focus.on) }
     @objc private func hideOthers() { Focus.hideOthers() }
     @objc private func pickColor() { Picker.pick() }
@@ -281,6 +293,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(item("Customize…", #selector(openSettings), mine: true))
         menu.addItem(item("Side Panel", #selector(togglePanel), mine: true))
         menu.addItem(item("Island", #selector(openIsland), mine: true))
+        menu.addItem(item("Switch Work and Free Time", #selector(switchMode), mine: true))
+        menu.addItem(item("New Background", #selector(newBackground), mine: true))
+        menu.addItem(.separator())
         menu.addItem(item("Focus", #selector(toggleFocus), mine: true))
         menu.addItem(item("Hide Other Apps", #selector(hideOthers), mine: true))
         menu.addItem(item("Pick a Color", #selector(pickColor), mine: true))

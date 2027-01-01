@@ -120,11 +120,12 @@ const Backgrounds = (() => {
     c.fillStyle = '#000'; c.beginPath(); c.moveTo(0, 0); c.lineTo(w, 0); c.lineTo(w, bar + r); c.arcTo(w, bar, w - r, bar, r); c.lineTo(r, bar); c.arcTo(0, bar, 0, bar + r, r); c.closePath(); c.fill();
   }
 
-  let photo = null, desktop = null;
+  // Every picture someone chose has a name of its own. Lists use a small copy until the whole one is needed.
+  const photos = new Map(), small = new Map(); let desktop = null, count = 0;
   function paint(canvas, bg, samples = 1, bar = 0) {
     const w = canvas.width, h = canvas.height, c = canvas.getContext('2d');
     c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w, h);
-    const picture = bg.kind === 'desktop' ? desktop : photo;
+    const picture = bg.kind === 'desktop' ? desktop : photos.get(bg.photo || '') || small.get(bg.photo || '');
     if (bg.kind === 'photo' || bg.kind === 'desktop') {
       c.fillStyle = bg.colors[1]; c.fillRect(0, 0, w, h);
       if (picture) {
@@ -139,19 +140,19 @@ const Backgrounds = (() => {
     if (bg.grain > 0) grain(c, w, h, bg.grain);
     if (bg.bar && bar > 0) blackBar(c, w, bar);
   }
-  function setPhoto(data, isDesktop = false) {
+  function setPhoto(data, isDesktop = false, id = '', isSmall = false) {
     return new Promise(done => {
       if (!data) return done(false);
       const image = new Image();
-      image.onload = () => { if (isDesktop) desktop = image; else photo = image; done(true); };
+      image.onload = () => { if (isDesktop) desktop = image; else (isSmall ? small : photos).set(id || '', image); count++; done(true); };
       image.onerror = () => done(false);
       image.src = data;
     });
   }
   // Average colors of a picture, dark to light, so gadgets can match it.
-  function photoColors(isDesktop = false) {
+  function photoColors(isDesktop = false, id = '') {
     const s = document.createElement('canvas'); s.width = 24; s.height = 15;
-    const c = s.getContext('2d'); c.drawImage(isDesktop ? desktop : photo, 0, 0, 24, 15);
+    const c = s.getContext('2d'); c.drawImage(isDesktop ? desktop : photos.get(id || '') || small.get(id || ''), 0, 0, 24, 15);
     const d = c.getImageData(0, 0, 24, 15).data, all = [];
     for (let i = 0; i < d.length; i += 4) all.push('#' + [d[i], d[i + 1], d[i + 2]].map(v => v.toString(16).padStart(2, '0')).join(''));
     all.sort((a, b) => light(b) - light(a));
@@ -179,5 +180,5 @@ const Backgrounds = (() => {
     places.forEach(([, i], rank) => { out[i] = found[rank]; });
     return out;
   }
-  return { kinds, paint, setPhoto, photoColors, borrow, hasPhoto: () => !!photo, mix, light };
+  return { kinds, paint, setPhoto, photoColors, borrow, hasPhoto: id => photos.has(id || ''), hasAny: id => photos.has(id || '') || small.has(id || ''), loaded: () => count, mix, light };
 })();

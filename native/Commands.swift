@@ -14,15 +14,15 @@ enum Commands {
         "look", "background", "style", "gadgets", "positions", "notes", "todos", "clock", "weather", "myLooks",
         "everySpace", "gadgetsHidden", "panelSide", "panelEdge", "panelKey", "pins", "folders",
         "windowKeys", "windowModifier", "windowGap", "world", "countdown", "frame", "dayNight", "keys", "workspaces", "clipboard", "seen", "focus", "fresh", "filesAsked",
-        "habits", "breaks", "standBy", "swatches", "links", "engine", "island", "shelf", "apps", "claude", "makeRoom", "icons", "groups",
+        "habits", "breaks", "standBy", "swatches", "links", "engine", "island", "shelf", "apps", "claude", "makeRoom", "icons", "groups", "tint", "weekly", "modes", "saved", "windowLetters",
     ]
 
     static func run(_ command: String, _ args: [String: Any], from host: WebHost) throws -> Any? {
         let app = App.shared
         // The self-test draws everything but leaves the Mac as it is.
-        if SelfTest.folder != nil {
+        if SelfTest.folder != nil, !SelfTest.real {
             if command == "setBackground" { SelfTest.note(args["images"] as? [[String: Any]] ?? []); return nil }
-            if ["mac", "restore", "timer", "music", "open", "tile", "web", "pickColor", "breakNow", "standBy", "lyricBar", "setVolume", "airDrop", "reveal", "sidePanel", "arrangeDock", "dockBack", "paintIcon", "clearIcons", "showIcons", "allowIcons", "askUsage", "tidyPlan", "tidy", "untidy"].contains(command) { return nil }
+            if ["mac", "restore", "timer", "music", "open", "tile", "web", "pickColor", "breakNow", "standBy", "lyricBar", "setVolume", "airDrop", "reveal", "sidePanel", "arrangeDock", "dockBack", "paintIcon", "clearIcons", "showIcons", "allowIcons", "askUsage", "tidyPlan", "tidy", "untidy", "tidyWeekly", "matchFolders", "clearFolders", "countFolders", "remember", "unmatch", "backdrop", "dayNight", "switchMode", "studio"].contains(command) { return nil }
         }
         switch command {
         case "boot": return app.snapshot()
@@ -32,9 +32,12 @@ enum Commands {
         case "setBackground":
             guard let images = args["images"] as? [[String: Any]], !images.isEmpty else { throw Problem(text: "No picture was made") }
             do { try Wallpaper.set(images) } catch { throw Problem(text: "The picture could not be saved: \(error.localizedDescription)") }
-        case "pickPhoto": return Wallpaper.pickPhoto() ? Wallpaper.photoData() : nil
+        case "pickPhoto": return Wallpaper.pickPhoto()
+        case "photoThumb": return Wallpaper.photoThumb(args["id"] as? String)
+        case "backdrop": Backdrop.hand(to: args["owner"] as? String ?? "me")
+        case "switchMode": try DayNight.switchOver(to: args["to"] as? String)
         case "currentPicture": return Wallpaper.current()
-        case "photo": return Wallpaper.photoData()
+        case "photo": return Wallpaper.photoData(args["id"] as? String)
         case "pickColors": return Wallpaper.pickForColors()
         case "pickColor":
             app.tuck()
@@ -62,10 +65,11 @@ enum Commands {
             let painted = Store.shared.dict("icons")["painted"] as? [String] ?? []
             _ = Icons.clear(painted)
             if !painted.isEmpty { app.change(["icons": Store.shared.dict("icons").merging(["painted": [String]()]) { $1 }]) }
+            _ = Folders.clearAll()
+            Store.shared.patch(["beforeMatch": NSNull()])
             try? DockOrder.putBack()
-            var dayNight = Store.shared.dict("dayNight")
-            dayNight["on"] = false
-            app.change(["gadgetsHidden": true, "dayNight": dayNight])
+            Backdrop.hand(to: "me")
+            app.change(["gadgetsHidden": true])
             app.refreshMacSoon()
         case "apps": return Launcher.apps()
         case "iconApps": return Icons.apps()
@@ -98,6 +102,10 @@ enum Commands {
         case "applyLook":
             app.tuck()
             Studio.apply(look: args["id"] as? String ?? "")
+        case "studio":
+            app.tuck()
+            Studio.once(args["job"] as? String ?? "")
+        case "studioSaid": app.island?.notice(args["glyph"] as? String ?? "looks", String((args["text"] as? String ?? "").prefix(80)))
         case "studioDone": Studio.done()
         case "windows": return try Workspaces.list()
         case "jump":
@@ -145,6 +153,14 @@ enum Commands {
         case "framePhoto": return Wallpaper.frameData()
         case "folderIcon": return Folders.original()
         case "setFolderIcons": return try Folders.paint(args["data"] as? String ?? "")
+        case "countFolders": return try Folders.count(args["places"] as? [String] ?? [])
+        case "matchFolders": return try Folders.match(args["data"] as? String ?? "", places: args["places"] as? [String] ?? [])
+        case "clearFolders": return Folders.clearAll()
+        case "remember":
+            Matching.remember()
+            app.refreshMacSoon()
+        case "unmatch": return Matching.undo()
+        case "tidyWeekly": Tidy.weeklyNow()
         case "resetFolderIcons": return try Folders.reset()
         case "saveLook": try LookFiles.save(args["name"] as? String ?? "", args["text"] as? String ?? "")
         case "openLook": return try LookFiles.open()
