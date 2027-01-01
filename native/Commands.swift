@@ -27,7 +27,9 @@ enum Commands {
         switch command {
         case "boot": return app.snapshot()
         case "patch":
-            guard let changes = args["changes"] as? [String: Any] else { throw Problem(text: "Nothing to save") }
+            guard var changes = args["changes"] as? [String: Any] else { throw Problem(text: "Nothing to save") }
+            // Which folders are colored is known here. A page that has not heard yet must not make Sill forget one.
+            if let tint = changes["tint"] as? [String: Any] { changes["tint"] = tint.merging(Store.shared.dict("tint").filter { ["painted", "own", "last"].contains($0.key) }) { $1 } }
             app.change(changes.filter { editable.contains($0.key) }, except: host)
         case "setBackground":
             guard let images = args["images"] as? [[String: Any]], !images.isEmpty else { throw Problem(text: "No picture was made") }
@@ -155,7 +157,7 @@ enum Commands {
         case "folderIcon": return Folders.original()
         case "setFolderIcons": return try Folders.paint(args["data"] as? String ?? "")
         case "countFolders": return try Folders.count(args["places"] as? [String] ?? [])
-        case "matchFolders": return try Folders.match(args["data"] as? String ?? "", places: args["places"] as? [String] ?? [])
+        case "matchFolders": return try Folders.match(args["data"] as? String ?? "", places: args["places"] as? [String] ?? [], last: args["last"] as? String ?? "")
         case "clearFolders": return Folders.clearAll()
         case "remember":
             Matching.remember()

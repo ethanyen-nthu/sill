@@ -65,8 +65,7 @@ const Match = (() => {
   async function folderData(color, mark) { await folderBase(); const big = document.createElement('canvas'); big.width = big.height = 512; drawFolder(big, color, mark); return big.toDataURL().split(',')[1]; }
   /// All folders in the chosen places. Returns how many.
   async function folders(bg) {
-    const t = Sill.state.tint, color = folderColor(bg), r = await Sill.call('matchFolders', { data: await folderData(color, t.mark), places: t.places });
-    await Sill.patch({ tint: { ...Sill.state.tint, last: [color, t.mark, t.places].join() } }); return { count: r?.count || 0, problem: r?.problem || '' };
+    const t = Sill.state.tint, color = folderColor(bg), r = await Sill.call('matchFolders', { data: await folderData(color, t.mark), places: t.places, last: [color, t.mark, t.places].join() }); return { count: r?.count || 0, problem: r?.problem || '' };
   }
 
   /// Background, icons and folders in one go, with one way back for all three. `first` puts a new background up before the rest follows.
