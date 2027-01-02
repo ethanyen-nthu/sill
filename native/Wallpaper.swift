@@ -76,15 +76,39 @@ enum Wallpaper {
         }
     }
 
+    /// The picture each Space was given since Sill started.
+    private static var given: [UInt64: String] = [:]
+
+    /// What to do on the Space in front. A picture set while an app is in full screen never reaches the desktop, but macOS then calls it
+    /// the desktop's picture all the same, so what macOS says is only believed once Sill has set it here itself.
+    enum Step { case wait, leave, set, renew }
+    static func step(desktop: Bool, reported: Bool, given: Bool) -> Step { !desktop ? .wait : !reported ? .set : given ? .leave : .renew }
+
     /// macOS sets a picture for the current Space only. This runs again when the Space changes.
     static func apply() {
-        let files = Store.shared.dict("backgroundFiles")
+        var files = Store.shared.dict("backgroundFiles")
+        let front = Above.front, own = front?.id ?? 0, key = files.values.compactMap { $0 as? String }.sorted().joined(separator: "|")
+        var renewed = false
+        defer { if renewed { Store.shared.patch(["backgroundFiles": files]) } }
         for screen in NSScreen.screens {
             guard let path = files[screen.idString] as? String, FileManager.default.fileExists(atPath: path) else { continue }
-            let url = URL(fileURLWithPath: path)
-            if NSWorkspace.shared.desktopImageURL(for: screen) == url { continue }
+            var url = URL(fileURLWithPath: path)
+            let same = NSWorkspace.shared.desktopImageURL(for: screen)?.path == path
+            switch step(desktop: front?.desktop ?? true, reported: same, given: front == nil || given[own] == key) {
+            case .wait: return
+            case .leave: continue
+            case .set: break
+            case .renew:
+                // macOS ignores a picture it thinks is there already, so it gets the same one under another name.
+                let copy = folder.appendingPathComponent("background-\(screen.idString)-\(Int(Date().timeIntervalSince1970 * 1000)).jpg")
+                guard (try? FileManager.default.copyItem(at: url, to: copy)) != nil else { continue }
+                url = copy
+                files[screen.idString] = copy.path
+                renewed = true
+            }
             try? NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: [:])
         }
+        given[own] = files.values.compactMap { $0 as? String }.sorted().joined(separator: "|")
     }
 
     // MARK: A picture chosen in System Settings
@@ -98,6 +122,8 @@ enum Wallpaper {
         timer.tolerance = 3
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+        // A desktop that got the wrong picture before is put right.
+        if SelfTest.folder == nil { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if covers.isEmpty { spaceChanged() } } }
     }
 
     /// Someone who sets another picture in System Settings means it, so Sill lets go of the background instead of putting its own back.
@@ -105,7 +131,7 @@ enum Wallpaper {
     private static func look() {
         guard !Rest.on else { return }
         let files = Store.shared.dict("backgroundFiles")
-        guard covers.isEmpty, let screen = NSScreen.screens.first, let path = files[screen.idString] as? String,
+        guard covers.isEmpty, Above.front?.desktop ?? true, let screen = NSScreen.screens.first, let path = files[screen.idString] as? String,
               let now = NSWorkspace.shared.desktopImageURL(for: screen)?.path else { strange = 0; return }
         switch theirs(now: now, mine: path, settled: settled, strange: strange) {
         case .mine: settled = true; strange = 0

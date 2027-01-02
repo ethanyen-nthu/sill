@@ -10,6 +10,8 @@ enum Above {
     private typealias Level = @convention(c) (Int32, UInt64, Int32) -> Int32
     private typealias Show = @convention(c) (Int32, UnsafeRawPointer) -> Int32
     private typealias Move = @convention(c) (Int32, UnsafeRawPointer, UnsafeRawPointer) -> Int32
+    private typealias Active = @convention(c) (Int32) -> UInt64
+    private typealias Kind = @convention(c) (Int32, UInt64) -> Int32
     private static let library = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
     private static func find<T>(_ name: String, _ kind: T.Type) -> T? { library.flatMap { dlsym($0, name) }.map { unsafeBitCast($0, to: kind) } }
     private static let connection = find("SLSMainConnectionID", Connection.self)?() ?? 0
@@ -31,6 +33,13 @@ enum Above {
         return space
     }()
     static var works: Bool { space != 0 }
+
+    /// The Space in front, and whether it is a desktop and not an app in full screen. Nil where macOS does not say.
+    static var front: (id: UInt64, desktop: Bool)? {
+        guard connection != 0, let active = find("SLSGetActiveSpace", Active.self), let kind = find("SLSSpaceGetType", Kind.self) else { return nil }
+        let id = active(connection)
+        return id == 0 ? nil : (id, kind(connection, id) == 0)
+    }
 
     static func lift(_ window: NSWindow) { move(window, add) }
     static func lower(_ window: NSWindow) { move(window, remove) }

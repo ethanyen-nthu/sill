@@ -298,7 +298,7 @@ const Routines = (() => {
   /// Everything that is on at this moment, each with its way to stop. Parts of a routine are not listed a second time.
   function running() {
     const s = Sill.state, m = Sill.mac, r = now(), out = [];
-    if (s.routine) out.push({ id: 'routine', glyph: r?.glyph || 'routines', name: s.routine.name, note: s.routine.until ? clock(s.routine.until) : 'Until you stop it', cmd: 'endRoutine' });
+    if (s.routine) out.push({ id: 'routine', glyph: r?.glyph || 'routines', name: s.routine.name, note: s.routine.until ? clock(s.routine.until) : 'Until you stop it', cmd: 'endRoutine', longer: !!s.routine.until });
     if (m.focus && !r?.focus) out.push({ id: 'focus', glyph: 'focus', name: 'Focus', note: 'One app at a time', cmd: 'focus', args: { on: false } });
     if (s.timer?.end > Date.now()) out.push({ id: 'timer', glyph: 'timer', name: 'Timer', note: clock(s.timer.end), cmd: 'timer', args: {} });
     if (m.awake && !r?.awake) out.push({ id: 'awake', glyph: 'awake', name: 'Keep Awake', note: 'The Mac does not sleep', cmd: 'awake', args: { on: false } });

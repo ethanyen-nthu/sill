@@ -78,7 +78,13 @@ enum Routines {
             NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: how, completionHandler: nil)
         }
         for site in sites(routine) { NSWorkspace.shared.open(site) }
-        if let id = routine["arrangement"] as? String, !id.isEmpty, Tiler.allowed { try? Workspaces.restore(windows(id)) }
+        if let id = routine["arrangement"] as? String, !id.isEmpty, Tiler.allowed {
+            try? Workspaces.restore(windows(id))
+            // Apps that were not open yet have no windows to place for a moment.
+            if windows(id).contains(where: { !front.contains($0["bundle"] as? String ?? "") }) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if running == routine["id"] as? String { try? Workspaces.restore(windows(id)) } }
+            }
+        }
         if on(routine, "awake") { app.setAwake(true) }
         if let shortcut = routine["shortcut"] as? String, !shortcut.isEmpty { Shortcuts.run(shortcut) }
         // Apps that are still opening need a moment, or the wrong ones would step back.
@@ -93,6 +99,19 @@ enum Routines {
         app.refreshMacSoon()
         app.island?.tell()
         app.island?.notice("routines", "\(name) has started")
+    }
+
+    /// A little longer.
+    static func extend(_ minutes: Double) {
+        guard running != nil, let ends else { return }
+        App.shared.change(["routine": Store.shared.dict("routine").merging(["until": (max(ends, Date()).timeIntervalSince1970 + minutes * 60) * 1000]) { $1 }])
+        App.shared.island?.tell()
+    }
+
+    /// What is open and not hidden, to fill a routine with.
+    static func openApps() -> [[String: String]] {
+        NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isHidden && $0.bundleIdentifier != "com.apple.finder" && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+            .compactMap { app in app.bundleURL.map { ["path": $0.path, "name": app.localizedName ?? $0.deletingPathExtension().lastPathComponent] } }
     }
 
     static func end(quiet: Bool = false) {

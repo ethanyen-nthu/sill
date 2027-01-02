@@ -123,6 +123,10 @@ enum SelfTest {
         try? files.removeItem(at: new)
         check("looks less often when nothing happens", ClaudeApp.pause(active: false, states: ["done", ""]) == 3 && ClaudeApp.pause(active: true, states: []) == 1 && ClaudeApp.pause(active: false, states: ["working"]) == 1)
 
+        // A background set during full screen.
+        check("does not trust a picture it did not set", Wallpaper.step(desktop: false, reported: false, given: false) == .wait && Wallpaper.step(desktop: true, reported: true, given: false) == .renew && Wallpaper.step(desktop: true, reported: true, given: true) == .leave && Wallpaper.step(desktop: true, reported: false, given: true) == .set)
+        check("knows the Space in front", Above.front.map { $0.id > 0 } ?? false, "\(Above.front.map { "\($0.id) \($0.desktop)" } ?? "nothing")")
+
         // Routines.
         let nine: [String: Any] = ["at": "09:00", "days": [1, 2].map { NSNumber(value: $0) }]
         check("a routine starts on time", Routines.isDue(nine, minute: 540, weekday: 1) && Routines.isDue(nine, minute: 549, weekday: 2) && !Routines.isDue(nine, minute: 550, weekday: 1) && !Routines.isDue(nine, minute: 539, weekday: 1) && !Routines.isDue(nine, minute: 540, weekday: 0) && !Routines.isDue([:], minute: 0, weekday: 0))
@@ -131,6 +135,8 @@ enum SelfTest {
         try? Routines.begin("t1")
         let time = Routines.ends?.timeIntervalSinceNow ?? 0
         check("a routine runs for as long as it says", Routines.running == "t1" && time > 2990 && time <= 3000, time)
+        Routines.extend(15)
+        check("a routine can go on longer", abs((Routines.ends?.timeIntervalSinceNow ?? 0) - 3900) < 10)
         Routines.end()
         check("a routine leaves nothing behind", Routines.running == nil && Routines.ends == nil && Store.shared.state["routineBefore"] == nil && Focus.also.isEmpty)
         Store.shared.patch(["routines": NSNull()])
