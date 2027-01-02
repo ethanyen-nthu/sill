@@ -15,7 +15,9 @@ enum Focus {
 
     private static func setting(_ key: String, _ fallback: Bool) -> Bool { Store.shared.dict("focus")[key] as? Bool ?? fallback }
     private static func number(_ key: String, _ fallback: Double) -> Double { (Store.shared.dict("focus")[key] as? NSNumber)?.doubleValue ?? fallback }
-    private static var keep: Set<String> { Set(Store.shared.dict("focus")["keep"] as? [String] ?? []) }
+    /// Apps a routine is about.
+    static var also: Set<String> = []
+    private static var keep: Set<String> { also.union(Store.shared.dict("focus")["keep"] as? [String] ?? []) }
 
     /// Ordinary apps other than Sill, in the order they were last used.
     static var apps: [NSRunningApplication] {
@@ -47,6 +49,14 @@ enum Focus {
             if app.hide() { count += 1; hidden.append(app) }
         }
         return count
+    }
+
+    /// Hides all but these. With none to keep, the one in front stays.
+    static func hideOthers(keeping: Set<String>) {
+        guard !keeping.isEmpty else { hideOthers(); return }
+        for app in apps where mayHide(bundle: app.bundleIdentifier, active: false, alreadyHidden: app.isHidden, keep: keep.union(keeping)) {
+            if app.hide() { hidden.append(app) }
+        }
     }
 
     static func showAll() {

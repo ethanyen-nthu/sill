@@ -9,6 +9,7 @@ const Find = (() => {
     const modes = s.auto === 'modes', studio = job => () => ({ cmd: 'studio', args: { job } });
     return [
       ...(modes ? [{ text: s.mode === 'work' ? 'Switch to Free Time' : 'Switch to Work', words: ['work', 'free time', 'switch look'], note: 'Look', glyph: 'mode', run: () => ({ cmd: 'switchMode' }) }] : []),
+      ...s.routines.map(r => ({ text: `${Routines.now()?.id === r.id ? 'End' : 'Start'} ${r.name}`, words: [r.name, 'routine', 'start', 'end'], note: 'Routine', glyph: r.glyph, run: () => Routines.press(r.id) })),
       { text: 'Match Everything', words: ['match everything', 'icons and folders'], note: 'Background, icons and folders', glyph: 'match', run: studio('everything') },
       { text: 'New Background', words: ['new background', 'next wallpaper', 'shuffle background'], glyph: 'newbg', run: studio('fresh') },
       { text: m.focus ? 'End Focus' : 'Start Focus', words: ['focus', 'dim'], glyph: 'focus', run: () => ({ cmd: 'focus', args: { on: !m.focus } }) },

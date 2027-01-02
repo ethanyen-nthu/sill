@@ -107,6 +107,18 @@ enum SelfTest {
         func due(_ last: Double, _ now: Double) -> Bool { Tidy.isDue(day: 0, hour: 18, last: sunday.addingTimeInterval(last), now: sunday.addingTimeInterval(now)) }
         check("tidies once a week", due(-90_000, 60) && !due(60, 7200) && !due(-3600 * 24 * 6, -60) && due(-3600 * 24 * 8, -60) && due(60, 3600 * 24 * 7 + 60))
 
+        // Routines.
+        let nine: [String: Any] = ["at": "09:00", "days": [1, 2].map { NSNumber(value: $0) }]
+        check("a routine starts on time", Routines.isDue(nine, minute: 540, weekday: 1) && Routines.isDue(nine, minute: 549, weekday: 2) && !Routines.isDue(nine, minute: 550, weekday: 1) && !Routines.isDue(nine, minute: 539, weekday: 1) && !Routines.isDue(nine, minute: 540, weekday: 0) && !Routines.isDue([:], minute: 0, weekday: 0))
+        check("a routine shows its minutes before Focus does", Island.pressing(["routine": "routine", "focus": "focus"]) == "routine")
+        Store.shared.patch(["routines": [["id": "t1", "name": "Test", "minutes": 50, "apps": [Any](), "when": ["kind": "hand"]] as [String: Any]]])
+        try? Routines.begin("t1")
+        let left = Routines.ends?.timeIntervalSinceNow ?? 0
+        check("a routine runs for as long as it says", Routines.running == "t1" && left > 2990 && left <= 3000, left)
+        Routines.end()
+        check("a routine leaves nothing behind", Routines.running == nil && Routines.ends == nil && Store.shared.state["routineBefore"] == nil && Focus.also.isEmpty)
+        Store.shared.patch(["routines": NSNull()])
+
         // Work and free time, and day and night.
         let week: [String: Any] = ["kind": "modes", "dayAt": 540, "nightAt": 1080, "days": [1, 2, 3, 4, 5].map { NSNumber(value: $0) }]
         func slot(_ plan: [String: Any], _ minute: Int, _ day: Int) -> String { DayNight.slot(plan, minute: minute, weekday: day) ?? "-" }
@@ -385,6 +397,18 @@ enum SelfTest {
         check("real: one click is free time, and icons follow", screenPicture().contains("scheduled-free") && Store.shared.state["mode"] as? String == "free" && MacSettings.current()["iconTint"] as? String != tint, "\(screenPicture()) \(tint) \(MacSettings.current()["iconTint"] ?? "")")
         Backdrop.hand(to: "me")
         check("real: turning it off leaves nothing running", Store.shared.state["schedule"] == nil && Store.shared.state["mode"] == nil)
+        // A routine: a look, an app, awake, the rest hidden, and everything back.
+        await wait(2)
+        let desk = screenPicture(), lookWas = Store.shared.state["look"] as? String ?? "", text = "/System/Applications/TextEdit.app"
+        Store.shared.patch(["routines": [["id": "r1", "name": "Study", "look": "canyon", "apps": [["path": text, "name": "TextEdit"]], "hide": true, "awake": true, "closes": true, "minutes": 50, "when": ["kind": "hand"]] as [String: Any]]])
+        try? Routines.begin("r1")
+        await wait(12)
+        func open() -> Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").isEmpty }
+        check("real: a routine does all of it", screenPicture() != desk && Store.shared.state["look"] as? String == "canyon" && App.shared.isAwake && open(), "\(screenPicture()) \(open())")
+        Routines.end()
+        await wait(6)
+        check("real: and everything goes back", Store.shared.state["look"] as? String ?? "" == lookWas && !App.shared.isAwake && !open() && Routines.running == nil && (Store.shared.dict("background")["kind"] as? String) != "canyon", "\(screenPicture()) \(open()) \(Store.shared.state["look"] ?? "")")
+        Store.shared.patch(["routines": NSNull()])
         MacSettings.restore()
         await wait(3)
         check("real: Restore brings the first background back", screenPicture() == atFirst && MacSettings.current()["iconStyle"] as? String == was.style, screenPicture())
@@ -398,7 +422,7 @@ enum SelfTest {
         await picture(main, "0-welcome", folder)
         _ = await ask(main, "document.querySelector('#news .main')?.click()")
         let names = (await ask(main, "document.body.dataset.sections")).split(separator: ",").map(String.init)
-        check("has all its sections", names.count == 23, names.count)
+        check("has all its sections", names.count == 24, names.count)
         for (index, name) in names.enumerated() {
             _ = await ask(main, "(()=>{const b=document.createElement('button');b.dataset.section='\(name)';document.body.append(b);b.click();b.remove()})()")
             await wait(name == "icons" || name == "dockorder" ? 4 : 1.6)

@@ -94,3 +94,9 @@ footer { position: sticky; bottom: 0; margin: auto -16px 0; padding: 14px 16px 1
 .is-on { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 12px; font-weight: 600; } .pickrow small { display: block; }
 .days button { flex: 1; height: 28px; padding: 0; border: 0; border-radius: 50%; max-width: 28px; background: var(--hover); font-size: 12px; } .days button[aria-pressed=true] { background: var(--key); color: var(--key-ink); font-weight: 600; }
 .keycaps { white-space: nowrap; }
+
+.strip-routines { display: flex; justify-content: safe center; gap: 8px; padding-bottom: 20px; } .strip-routines .adds { width: 92px; flex: none; } .adds.idea { opacity: .62; } .adds.idea:hover { opacity: 1; }
+.strip-routines .adds[aria-pressed=true], .quick .adds[aria-pressed=true] { background: var(--key); color: var(--key-ink); } .strip-routines .on-dot { position: absolute; top: 9px; right: 9px; }
+.quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; } .wide-pick { width: 100%; max-width: none; }
+#news.ask-box { width: 560px; } .ask-looks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 12px; margin-bottom: 24px; } .ask-box .group { margin-bottom: 14px; } .ask-box .note { margin-bottom: 14px; }
+.ask-foot { display: flex; align-items: center; gap: 8px; margin-top: 10px; } .ask-foot span { flex: 1; font-size: 13px; opacity: .7; } .ask-foot .main { width: auto; min-width: 120px; margin: 0; }

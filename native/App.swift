@@ -21,6 +21,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var settings: WebHost?
     private var statusItem: NSStatusItem?
     private var awake: NSObjectProtocol?
+    var isAwake: Bool { awake != nil }
     private var chime: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -37,6 +38,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Wallpaper.start()
         Wallpaper.tidyPhotos()
         Tidy.start()
+        Routines.start()
         Clipboard.sync()
         Focus.start()
         Breaks.sync()
@@ -75,7 +77,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func snapshot() -> [String: Any] {
         var state = Store.shared.state
         state.removeValue(forKey: "originals")
-        for key in ["freshened", "backgroundFiles", "schedule", "phase", "tidied", "tidiedFolders", "tidiedAt", "beforeMatch"] { state.removeValue(forKey: key) }
+        for key in ["freshened", "backgroundFiles", "schedule", "phase", "tidied", "tidiedFolders", "tidiedAt", "beforeMatch", "routineBefore", "routineFired"] { state.removeValue(forKey: key) }
         let screens = NSScreen.screens.map { screen -> [String: Any] in
             ["notch": Double(Island.notch(of: screen)?.width ?? 0), "id": screen.idString, "width": Double(screen.frame.width), "height": Double(screen.frame.height),
              "scale": Double(screen.backingScaleFactor), "name": screen.localizedName,
@@ -105,7 +107,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Store.shared.patch(changes)
         if changes["claude"] != nil { ClaudeApp.sync(); ClaudeUsage.sync(Claude.connected || ClaudeApp.wanted); Claude.settingsChanged() }
         if changes["makeRoom"] != nil || changes["gadgets"] != nil || changes["positions"] != nil || changes["gadgetsHidden"] != nil { desk?.sync() }
-        if ["panelKey", "windowKeys", "windowLetters", "windowModifier", "keys", "workspaces"].contains(where: { changes[$0] != nil }) { reloadHotkeys() }
+        if ["panelKey", "windowKeys", "windowLetters", "windowModifier", "keys", "workspaces", "routines"].contains(where: { changes[$0] != nil }) { reloadHotkeys() }
         if changes["clipboard"] != nil { Clipboard.sync() }
         if changes["focus"] != nil { Focus.settingsChanged() }
         if changes["breaks"] != nil { Breaks.sync() }
@@ -193,6 +195,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func screensChanged(_ note: Notification) {
         desk?.layout()
         Wallpaper.screensChanged()
+        Routines.screensChanged()
         settings?.send("screens", snapshot()["screens"] ?? [])
     }
 

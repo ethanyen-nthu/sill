@@ -6,11 +6,12 @@ import AppKit
 enum Matching {
     private static let kept = ["look", "background", "style", "auto", "schedule", "phase", "mode", "dayNight", "backgroundFiles", "icons", "tint"]
     private static let mac = ["iconStyle", "iconTintName", "iconTint", "accent"]
-    private static var folder: URL { Store.shared.folder.appendingPathComponent("Before", isDirectory: true) }
+    /// What a look changes on the desktop.
+    static let scene = ["look", "background", "style", "gadgets", "positions", "clock", "gadgetsHidden", "auto", "schedule", "phase", "mode", "dayNight", "backgroundFiles"]
 
     /// How things are now, pictures included, because the files themselves are cleared away after a while.
-    static func remember() {
-        let store = Store.shared, now = MacSettings.current()
+    static func capture(_ kept: [String], in name: String) -> [String: Any] {
+        let store = Store.shared, folder = store.folder.appendingPathComponent(name, isDirectory: true)
         var state: [String: Any] = [:], files: [String: String] = [:]
         for key in kept { state[key] = store.state[key] ?? NSNull() }
         let old = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
@@ -23,7 +24,21 @@ enum Matching {
         }
         // Last, because the picture on show may be one of these.
         for url in old where !files.values.contains(url.path) { try? FileManager.default.removeItem(at: url) }
-        store.patch(["beforeMatch": ["state": state, "files": files, "mine": store.state["backgroundFiles"] is [String: Any], "mac": now.filter { mac.contains($0.key) }] as [String: Any]])
+        return ["state": state, "files": files, "mine": store.state["backgroundFiles"] is [String: Any]]
+    }
+
+    static func putBack(_ before: [String: Any]) {
+        var state = before["state"] as? [String: Any] ?? [:]
+        state["backgroundFiles"] = nil
+        let files = before["files"] as? [String: String] ?? [:]
+        if before["mine"] as? Bool ?? false, !files.isEmpty { Wallpaper.use(files) } else if !files.isEmpty { Wallpaper.restore(files) }
+        App.shared.change(state)
+    }
+
+    static func remember() {
+        var before = capture(kept, in: "Before")
+        before["mac"] = MacSettings.current().filter { mac.contains($0.key) }
+        Store.shared.patch(["beforeMatch": before])
     }
 
     static func undo() -> [String: Any]? {
@@ -35,11 +50,8 @@ enum Matching {
         var earlier: [String: Any] = [:]
         for key in ["icons", "tint"] { earlier[key] = (state[key] as? [String: Any])?["painted"] as? [String] ?? [] }
         for key in ["icons", "tint"] { if let old = state[key] as? [String: Any] { state[key] = old.merging(["painted": [String]()]) { $1 } } }
-        state["backgroundFiles"] = nil
-        let files = before["files"] as? [String: String] ?? [:]
-        if before["mine"] as? Bool ?? false, !files.isEmpty { Wallpaper.use(files) } else if !files.isEmpty { Wallpaper.restore(files) }
         store.patch(["beforeMatch": NSNull()])
-        App.shared.change(state)
+        putBack(before.merging(["state": state]) { $1 })
         MacSettings.set(before["mac"] as? [String: Any] ?? [:])
         Icons.show()
         App.shared.refreshMacSoon()

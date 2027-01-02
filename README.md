@@ -10,6 +10,8 @@
 - **Backgrounds.** Snowy peaks, clouds, rain on glass, dunes, sea, silk, canyon and contours, drawn for your screen's exact size. Recolor them, take the colors from one of your pictures, or make a new variation. Your own photos work too.
 - **Gadgets.** Clock, calendar, weather, next events, music, photo, world clock, countdown, to-do, habits, notes, timer, Mac stats and calming sounds, in real Mac glass on your desktop. They line up as you drag them.
 - **App icons that match.** Give your apps the color of your background: every app with macOS's own tint (macOS 26 and later), or only the ones you tick. It can follow your background by itself, and the old icons come back with one click.
+- **Routines.** One press opens your apps and websites, hides the rest, changes the look and starts a Focus. They can start by hand, at a time, with an app or with another display, and when one ends everything goes back.
+- **On now.** Whatever is running is in one list, each with a Stop.
 - **Match everything.** One button gives your background, app icons and folders the same color, and one Undo takes all three back. They can keep following by themselves.
 - **Folder colors.** Color every folder on the desktop, in Documents and in Downloads at once, or only the ones you choose, with a letter or emoji if you like. Code projects and folders with an icon of their own are left alone.
 - **Work and free time, day and night.** Two looks that swap at the times you choose, or with one click.

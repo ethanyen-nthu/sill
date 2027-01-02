@@ -216,6 +216,11 @@ enum Hotkeys {
             let all = state["windowLetters"] as? Bool ?? false
             for (zone, key) in tiles { bind(zone, all || arrows.contains(zone) ? key : nil, modifiers) { Tiler.place(zone) } }
         }
+        for routine in state["routines"] as? [[String: Any]] ?? [] {
+            guard let id = routine["id"] as? String else { continue }
+            // The same keys start it and end it.
+            bind("routine-\(id)", nil, 0) { if Routines.running == id { Routines.end() } else { try? Routines.begin(id) } }
+        }
         for (index, workspace) in (state["workspaces"] as? [[String: Any]] ?? []).enumerated() where index < 9 {
             bind("workspace-\(workspace["id"] as? String ?? "")", nil, 0) { try? Workspaces.restore(workspace["windows"] as? [[String: Any]] ?? []) }
         }

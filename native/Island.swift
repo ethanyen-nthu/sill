@@ -119,7 +119,7 @@ final class Island: NSObject, NSWindowDelegate {
         if let tried = lives["try"] { return tried }
         let claude = lives["claude"]
         if let claude, claude != "working" { return claude }
-        return lives["timer"] ?? claude ?? lives["event"] ?? lives["focus"]
+        return lives["timer"] ?? claude ?? lives["event"] ?? lives["routine"] ?? lives["focus"]
     }
 
     private static func showsLive(_ what: String) -> Bool { (settings["live"] as? [String: Any])?[what] as? Bool ?? true }
@@ -131,6 +131,7 @@ final class Island: NSObject, NSWindowDelegate {
         let before = liveNow
         lives["timer"] = Island.showsLive("timer") && (end ?? .distantPast) > Date() ? "timer" : nil
         lives["focus"] = Island.showsLive("focus") && Focus.on && Focus.ends != nil ? "focus" : nil
+        lives["routine"] = Island.showsLive("focus") && Routines.running != nil && Routines.ends != nil ? "routine" : nil
         let minutes = soon.map { $0.start.timeIntervalSinceNow / 60 } ?? -1
         lives["event"] = Island.showsLive("event") && minutes > 0 && minutes <= 15 ? "event" : nil
         if liveNow != before { liveChanged() }
@@ -138,6 +139,7 @@ final class Island: NSObject, NSWindowDelegate {
     private func beside(_ live: String) -> String {
         switch live {
         case "event": return "\(max(1, Int((soon?.start.timeIntervalSinceNow ?? 60) / 60 + 0.5)))m"
+        case "routine": return "\(max(1, Int((Routines.ends?.timeIntervalSinceNow ?? 60) / 60 + 0.5)))m"
         case "focus": return "\(max(1, Int((Focus.ends?.timeIntervalSinceNow ?? 60) / 60 + 0.5)))m"
         default: return Claude.used
         }
@@ -316,7 +318,7 @@ final class Island: NSObject, NSWindowDelegate {
     private func rest() {
         ears = wantsEars
         // Under another app's strip there is no room beside the camera, so what Claude does shows just below it.
-        let strip = covered, below = strip && liveNow != nil && liveNow != "focus"
+        let strip = covered, below = strip && liveNow != nil && liveNow != "focus" && liveNow != "routine"
         guard shining != nil || ears || below, let screen, !Breaks.showing, !StandBy.showing else { ears = false; window.orderOut(nil); return }
         window.ignoresMouseEvents = true
         window.level = Island.high

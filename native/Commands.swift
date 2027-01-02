@@ -14,7 +14,7 @@ enum Commands {
         "look", "background", "style", "gadgets", "positions", "notes", "todos", "clock", "weather", "myLooks",
         "everySpace", "gadgetsHidden", "panelSide", "panelEdge", "panelKey", "pins", "folders",
         "windowKeys", "windowModifier", "windowGap", "world", "countdown", "frame", "dayNight", "keys", "workspaces", "clipboard", "seen", "focus", "fresh", "filesAsked",
-        "habits", "breaks", "standBy", "swatches", "links", "engine", "island", "shelf", "apps", "claude", "makeRoom", "icons", "groups", "tint", "weekly", "modes", "saved", "windowLetters",
+        "habits", "breaks", "standBy", "swatches", "links", "engine", "island", "shelf", "apps", "claude", "makeRoom", "icons", "groups", "tint", "weekly", "modes", "saved", "windowLetters", "routines",
     ]
 
     static func run(_ command: String, _ args: [String: Any], from host: WebHost) throws -> Any? {
@@ -22,7 +22,7 @@ enum Commands {
         // The self-test draws everything but leaves the Mac as it is.
         if SelfTest.folder != nil, !SelfTest.real {
             if command == "setBackground" { SelfTest.note(args["images"] as? [[String: Any]] ?? []); return nil }
-            if ["mac", "restore", "timer", "music", "open", "tile", "web", "pickColor", "breakNow", "standBy", "lyricBar", "setVolume", "airDrop", "reveal", "sidePanel", "arrangeDock", "dockBack", "paintIcon", "clearIcons", "showIcons", "allowIcons", "askUsage", "tidyPlan", "tidy", "untidy", "tidyWeekly", "matchFolders", "clearFolders", "countFolders", "remember", "unmatch", "backdrop", "dayNight", "switchMode", "studio"].contains(command) { return nil }
+            if ["mac", "restore", "timer", "music", "open", "tile", "web", "pickColor", "breakNow", "standBy", "lyricBar", "setVolume", "airDrop", "reveal", "sidePanel", "arrangeDock", "dockBack", "paintIcon", "clearIcons", "showIcons", "allowIcons", "askUsage", "tidyPlan", "tidy", "untidy", "tidyWeekly", "matchFolders", "clearFolders", "countFolders", "remember", "unmatch", "backdrop", "dayNight", "switchMode", "studio", "startRoutine", "endRoutine"].contains(command) { return nil }
         }
         switch command {
         case "boot": return app.snapshot()
@@ -38,6 +38,10 @@ enum Commands {
         case "pickPhoto": return Wallpaper.pickPhoto()
         case "photoThumb": return Wallpaper.photoThumb(args["id"] as? String)
         case "backdrop": Backdrop.hand(to: args["owner"] as? String ?? "me")
+        case "startRoutine":
+            app.tuck()
+            try Routines.begin(args["id"] as? String ?? "")
+        case "endRoutine": Routines.end()
         case "switchMode": try DayNight.switchOver(to: args["to"] as? String)
         case "currentPicture": return Wallpaper.current()
         case "photo": return Wallpaper.photoData(args["id"] as? String)
@@ -64,6 +68,7 @@ enum Commands {
             MacSettings.set(args["changes"] as? [String: Any] ?? [:])
             app.refreshMacSoon()
         case "restore":
+            Routines.end(quiet: true)
             MacSettings.restore()
             let painted = Store.shared.dict("icons")["painted"] as? [String] ?? []
             _ = Icons.clear(painted)

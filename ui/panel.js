@@ -14,7 +14,8 @@ const Panel = (() => {
   const tabs = {
     home() {
       const s = Sill.state, m = Sill.mac, sw = (id, name, on, g) => `<button class="p-switch" data-switch="${id}" aria-pressed="${on}">${icon(g, 18)}<span>${name}</span></button>`;
-      return `<section><h2>Apps</h2>${s.pins.length ? `<div class="p-apps">${s.pins.map(p => `<button data-open="${esc(p.path)}" title="${esc(p.name)}">${picture(p.path)}<span>${esc(p.name)}</span></button>`).join('')}</div>` : '<p class="p-empty">Search for an app and pin it here.</p>'}</section>
+      const on = Routines.running(), mine = s.routines;
+      return `${on.length ? `<section><h2>On Now</h2><ul class="p-results">${on.map(x => `<li><button data-stop="${x.id}">${glyph(x.glyph)}<span><b>${esc(x.name)}</b><small>${esc(x.note)}</small></span></button><button class="p-pin" data-stop="${x.id}">Stop</button></li>`).join('')}</ul></section>` : ''}${mine.length ? `<section><h2>Routines</h2><div class="p-switches">${mine.slice(0, 6).map(r => `<button class="p-switch" data-routine="${esc(r.id)}" aria-pressed="${Routines.now()?.id === r.id}" title="${esc(Routines.says(r))}">${icon(r.glyph, 18)}<span>${esc(r.name)}</span></button>`).join('')}</div></section>` : ''}<section><h2>Apps</h2>${s.pins.length ? `<div class="p-apps">${s.pins.map(p => `<button data-open="${esc(p.path)}" title="${esc(p.name)}">${picture(p.path)}<span>${esc(p.name)}</span></button>`).join('')}</div>` : '<p class="p-empty">Search for an app and pin it here.</p>'}</section>
       <section><h2>Move Window<button class="p-link" data-more>${more ? 'Fewer' : 'More'}</button></h2><div class="p-zones${more ? '' : ' few'}">${(more ? PANEL_ZONES : FEW).map(z => `<button data-zone="${z}" title="${ZONES[z][0]}" aria-label="${ZONES[z][0]}">${zoneIcon(z)}</button>`).join('')}</div></section>
       <section><h2>Switches</h2><div class="p-switches">${sw('dark', 'Dark Mode', !!m.dark, 'dark')}${sw('awake', 'Keep Awake', !!m.awake, 'awake')}${sw('clean', 'Clean Desktop', !!m.clean, 'clean')}${sw('focus', 'Focus', !!m.focus, 'focus')}${s.auto === 'modes' ? sw('mode', s.mode === 'free' ? 'Free Time' : 'Work', s.mode === 'work', 'mode') : sw('newbg', 'New Background', false, 'newbg')}${sw('match', 'Match All', false, 'match')}</div></section>
       <section><h2>Folders</h2><ul class="p-folders">${s.folders.map((f, i) => `<li><button data-open="${esc(f.path)}">${icon('folder')}<span>${esc(f.name)}</span></button><button class="p-drop" data-drop="${i}" aria-label="Remove ${esc(f.name)}">${icon('x', 14)}</button></li>`).join('')}<li><button data-folder>${icon('plus')}<span>Add Folder</span></button></li></ul></section>`;
@@ -111,6 +112,8 @@ const Panel = (() => {
       else if (d.pin) { const app = apps.find(a => a.path === d.pin); Sill.patch({ pins: pinned(d.pin) ? Sill.state.pins.filter(p => p.path !== d.pin) : [...Sill.state.pins, app] }); }
       else if (d.drop) Sill.patch({ folders: Sill.state.folders.filter((_, i) => i !== +d.drop) });
       else if ('folder' in d) { const f = await ask('pickFolder'); if (f) Sill.patch({ folders: [...Sill.state.folders.filter(x => x.path !== f.path), f] }); }
+      else if (d.stop) { const x = Routines.running().find(x => x.id === d.stop); if (x) ask(x.cmd, x.args || {}); }
+      else if (d.routine) { const r = Routines.press(d.routine); ask(r.cmd, r.args || {}); }
       else if ('more' in d) { more = !more; redraw(root); }
       else if (d.switch === 'mode') ask('switchMode');
       else if (d.switch === 'newbg') ask('studio', { job: 'fresh' });
@@ -124,7 +127,7 @@ const Panel = (() => {
       else if (d.switch === 'awake') ask('awake', { on: !Sill.mac.awake });
       else if (d.switch) ask('mac', { changes: { [d.switch]: !Sill.mac[d.switch] } });
     });
-    Sill.on('state', c => { if (c.style || c.background) applyTheme(root, { ...Sill.state.style, card: 'glass' }, Sill.state.background); setSide(); if (['pins', 'folders', 'gadgetsHidden', 'workspaces', 'clipboard', 'swatches', 'mode', 'auto'].some(k => k in c)) redraw(root); });
+    Sill.on('state', c => { if (c.style || c.background) applyTheme(root, { ...Sill.state.style, card: 'glass' }, Sill.state.background); setSide(); if (['pins', 'folders', 'gadgetsHidden', 'workspaces', 'clipboard', 'swatches', 'mode', 'auto', 'routines', 'routine', 'timer'].some(k => k in c)) redraw(root); });
     Sill.on('mac', () => redraw(root));
     Sill.on('panel', async ({ open, focus }) => {
       if (!open) return;

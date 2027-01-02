@@ -73,6 +73,7 @@ const DEFAULTS = {
   apps: {}, claude: { on: false, line: false, doneGlow: true, askGlow: true, doneColor: '#30d158', askColor: '#ff9f0a', stay: 'seen', words: true, answer: true, chats: false, sound: '', beside: true },
   icons: { scope: 'all', tone: 'dark', color: '', match: false, painted: [] }, groups: [], dockBefore: null,
   tint: { color: '', mark: '', match: null, places: ['desktop', 'documents', 'downloads'], own: [], painted: [] },
+  routines: [], routine: null,
   auto: 'me', mode: null, saved: [], modes: { work: 'graphite', free: 'sea', timed: true, from: '09:00', to: '18:00', days: [1, 2, 3, 4, 5], gadgets: false },
   weekly: { on: false, place: 'downloads', by: 'kind', days: 7, day: 0, hour: 18 }, tidyNews: null,
   swatches: [], engine: 'google', links: [{ name: 'YouTube', url: 'https://www.youtube.com/results?search_query=%s' }, { name: 'Wikipedia', url: 'https://en.wikipedia.org/w/index.php?search=%s' }, { name: 'GitHub', url: 'https://github.com/search?q=%s' }],
@@ -278,3 +279,36 @@ const firstTiles = api => {
   const quick = ['focus', 'dark', 'color', 'standby', 'awake'].slice(0, room).map(id => ({ k: 'do', id }));
   return [{ k: 'music' }, { k: 'volume' }, { k: 'timer' }, { k: 'calc' }, ...(api.lyricBar ? [{ k: 'lyrics' }] : []), ...quick, { k: 'shelf' }, { k: 'do', id: 'hideOthers' }, ...apps];
 };
+
+// One press for a whole situation. These are ready to use, and every part of them can be changed.
+const Routines = (() => {
+  const plain = { look: '', tone: '', apps: [], sites: [], arrangement: '', shortcut: '', hide: false, focus: false, awake: false, closes: false, minutes: 0, when: { kind: 'hand', at: '09:00', days: [1, 2, 3, 4, 5], app: null } };
+  const READY = {
+    study: { name: 'Study', note: 'Focus for 50 minutes, and the rest steps back', hide: true, focus: true, awake: true, minutes: 50 },
+    work: { name: 'Work', note: 'Your apps and websites, all at once', hide: true, awake: true, look: 'graphite' },
+    relax: { name: 'Relax', note: 'A calm look, and nothing else in the way', hide: true, look: 'sea' },
+    present: { name: 'Present', note: 'The Mac stays awake while another display is on', hide: true, awake: true, when: { kind: 'display' } },
+    night: { name: 'Night', note: 'Dark from eleven in the evening', tone: 'dark', when: { kind: 'time', at: '23:00', days: [0, 1, 2, 3, 4, 5, 6] } },
+  };
+  const full = r => ({ ...plain, ...r, when: { ...plain.when, ...r.when } });
+  const make = key => { const { note, ...r } = READY[key] || { name: 'New Routine' }; return full({ ...copy(r), id: `r${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`, glyph: READY[key] ? key : 'routines', kind: READY[key] ? key : '' }); };
+  const now = () => Sill.state.routine && Sill.state.routines.find(r => r.id === Sill.state.routine.id);
+  const clock = end => { const m = Math.max(1, Math.ceil((end - Date.now()) / 6e4)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min left` : `${m} min left`; };
+  const press = id => now()?.id === id ? { cmd: 'endRoutine' } : { cmd: 'startRoutine', args: { id } };
+  /// Everything that is on at this moment, each with its way to stop. Parts of a routine are not listed a second time.
+  function running() {
+    const s = Sill.state, m = Sill.mac, r = now(), out = [];
+    if (s.routine) out.push({ id: 'routine', glyph: r?.glyph || 'routines', name: s.routine.name, note: s.routine.until ? clock(s.routine.until) : 'Until you stop it', cmd: 'endRoutine' });
+    if (m.focus && !r?.focus) out.push({ id: 'focus', glyph: 'focus', name: 'Focus', note: 'One app at a time', cmd: 'focus', args: { on: false } });
+    if (s.timer?.end > Date.now()) out.push({ id: 'timer', glyph: 'timer', name: 'Timer', note: clock(s.timer.end), cmd: 'timer', args: {} });
+    if (m.awake && !r?.awake) out.push({ id: 'awake', glyph: 'awake', name: 'Keep Awake', note: 'The Mac does not sleep', cmd: 'awake', args: { on: false } });
+    if (m.clean) out.push({ id: 'clean', glyph: 'clean', name: 'Clean Desktop', note: 'Your files are hidden', cmd: 'clean' });
+    return out;
+  }
+  /// What it does, in one line.
+  function says(r) {
+    const n = r.apps.length, w = r.sites.length, look = r.look && Studio.looks()[r.look]?.name;
+    return [look, r.tone && !r.look && `${r.tone === 'dark' ? 'Dark' : 'Light'} Mode`, n && `${n} ${n === 1 ? 'app' : 'apps'}`, w && `${w} ${w === 1 ? 'website' : 'websites'}`, r.hide && 'hides the rest', r.focus && 'Focus', r.minutes && `${r.minutes} min`].filter(Boolean).join(', ') || 'Nothing yet';
+  }
+  return { READY, make, full, now, press, running, says };
+})();
