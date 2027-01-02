@@ -133,7 +133,7 @@ enum Tidy {
         guard let last = (Store.shared.state["tidiedAt"] as? NSNumber)?.doubleValue else { Store.shared.patch(["tidiedAt": Date().timeIntervalSince1970]); return }
         guard isDue(day: (plan["day"] as? NSNumber)?.intValue ?? 0, hour: (plan["hour"] as? NSNumber)?.intValue ?? 18, last: Date(timeIntervalSince1970: last), now: Date()) else { return }
         Store.shared.patch(["tidiedAt": Date().timeIntervalSince1970])
-        weeklyNow()
+        Places.ask(Places.needed("tidyWeekly", [:])) { weeklyNow() }
     }
 
     /// Files whose kind is not known stay, and so does everything newer than the chosen age.

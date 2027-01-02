@@ -165,6 +165,10 @@ final class WebHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         guard let body = message.body as? [String: Any], let command = body["cmd"] as? String,
               let ticket = body["ticket"] as? NSNumber else { return }
         let arguments = body["args"] as? [String: Any] ?? [:]
+        Places.ask(Places.needed(command, arguments)) { [weak self] in self?.perform(command, arguments, ticket) }
+    }
+
+    private func perform(_ command: String, _ arguments: [String: Any], _ ticket: NSNumber) {
         do {
             let result = try Commands.run(command, arguments, from: self)
             if let later = result as? Later { later.start { [weak self] value in self?.answer(ticket, ok: true, value) } }

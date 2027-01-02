@@ -100,6 +100,8 @@ enum SelfTest {
         check("gives folders their icon back", Folders.clearAll() == 1 && !own("Plain") && own("Own") && (Store.shared.dict("tint")["painted"] as? [String])?.isEmpty == true)
         Folders.home = homeWas
 
+        check("looks into folders out of the way", Places.needed("tidyPlan", ["place": "downloads"]) == ["Downloads"] && Places.needed("matchFolders", ["places": ["desktop", "documents"]]) == ["Desktop", "Documents"] && Places.needed("patch", [:]).isEmpty)
+
         // Every week.
         let calendar = Calendar.current, sunday = calendar.nextDate(after: Date(), matching: DateComponents(hour: 18, minute: 0, weekday: 1), matchingPolicy: .nextTime)!
         func due(_ last: Double, _ now: Double) -> Bool { Tidy.isDue(day: 0, hour: 18, last: sunday.addingTimeInterval(last), now: sunday.addingTimeInterval(now)) }
