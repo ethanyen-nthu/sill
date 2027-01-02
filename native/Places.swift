@@ -10,6 +10,7 @@ enum Places {
         case "tidyPlan", "tidy": return [args["place"] as? String == "downloads" ? "Downloads" : "Desktop"]
         case "tidyWeekly": return [Store.shared.dict("weekly")["place"] as? String == "desktop" ? "Desktop" : "Downloads"]
         case "countFolders", "matchFolders": return (args["places"] as? [String] ?? []).compactMap { Folders.places[$0] }
+        case "newest": return ["Downloads", "Desktop"]
         case "allowFiles": return ["Desktop", "Documents", "Downloads"]
         default: return []
         }

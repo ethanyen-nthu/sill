@@ -103,6 +103,7 @@ enum Wallpaper {
     /// Someone who sets another picture in System Settings means it, so Sill lets go of the background instead of putting its own back.
     /// That is certain only when Sill's picture was seen here first and nobody has gone to another Space since.
     private static func look() {
+        guard !Rest.on else { return }
         let files = Store.shared.dict("backgroundFiles")
         guard covers.isEmpty, let screen = NSScreen.screens.first, let path = files[screen.idString] as? String,
               let now = NSWorkspace.shared.desktopImageURL(for: screen)?.path else { strange = 0; return }

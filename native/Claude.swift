@@ -209,6 +209,7 @@ enum Claude {
     private static func date(_ file: URL) -> Date { (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast }
 
     private static func check() {
+        guard !Rest.on else { return }
         read()
         beat += 1
         if ClaudeFiles.look(all: beat % 5 == 1) { tell() }

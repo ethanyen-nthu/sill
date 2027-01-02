@@ -90,8 +90,14 @@ enum ClaudeApp {
         AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXManualAccessibility" as CFString, (on ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef)
     }
 
+    private static var beat = 0
+    /// How many seconds from one look to the next: every second while something happens, or while someone is in Claude.
+    static func pause(active: Bool, states: [String]) -> Int { active || states.contains { $0 == "working" || $0 == "asking" } ? 1 : 3 }
+
     private static func look() {
-        guard !busy else { return }
+        guard !busy, !Rest.on else { return }
+        beat += 1
+        if woken != 0, beat % pause(active: NSWorkspace.shared.frontmostApplication?.processIdentifier == woken, states: chats.values.map { $0.state }) != 0 { return }
         guard Tiler.allowed else { say("Needs Accessibility, under Windows"); return }
         guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { woken = 0; say("The Claude app is closed"); return }
         let pid = app.processIdentifier

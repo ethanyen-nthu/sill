@@ -22,7 +22,7 @@ enum Commands {
         // The self-test draws everything but leaves the Mac as it is.
         if SelfTest.folder != nil, !SelfTest.real {
             if command == "setBackground" { SelfTest.note(args["images"] as? [[String: Any]] ?? []); return nil }
-            if ["mac", "restore", "timer", "music", "open", "tile", "web", "pickColor", "breakNow", "standBy", "lyricBar", "setVolume", "airDrop", "reveal", "sidePanel", "arrangeDock", "dockBack", "paintIcon", "clearIcons", "showIcons", "allowIcons", "askUsage", "tidyPlan", "tidy", "untidy", "tidyWeekly", "matchFolders", "clearFolders", "countFolders", "remember", "unmatch", "backdrop", "dayNight", "switchMode", "studio", "startRoutine", "endRoutine"].contains(command) { return nil }
+            if ["mac", "restore", "timer", "music", "open", "tile", "web", "pickColor", "breakNow", "standBy", "lyricBar", "setVolume", "airDrop", "reveal", "sidePanel", "arrangeDock", "dockBack", "paintIcon", "clearIcons", "showIcons", "allowIcons", "askUsage", "tidyPlan", "tidy", "untidy", "tidyWeekly", "matchFolders", "clearFolders", "countFolders", "remember", "unmatch", "backdrop", "dayNight", "switchMode", "studio", "startRoutine", "endRoutine", "readScreen", "newest"].contains(command) { return nil }
         }
         switch command {
         case "boot": return app.snapshot()
@@ -38,6 +38,12 @@ enum Commands {
         case "pickPhoto": return Wallpaper.pickPhoto()
         case "photoThumb": return Wallpaper.photoThumb(args["id"] as? String)
         case "backdrop": Backdrop.hand(to: args["owner"] as? String ?? "me")
+        case "readScreen":
+            app.tuck()
+            app.island?.hide()
+            // The island and the panel should be out of the way first.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { Reader.start() }
+        case "newest": return Newest.list(["Downloads", "Desktop"].map { URL(fileURLWithPath: NSHomeDirectory() + "/" + $0) })
         case "startRoutine":
             app.tuck()
             try Routines.begin(args["id"] as? String ?? "")

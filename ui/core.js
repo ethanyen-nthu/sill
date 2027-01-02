@@ -306,7 +306,8 @@ const Routines = (() => {
     return out;
   }
   /// What it does, in one line.
-  function says(r) {
+  const says = r => { const t = parts(r); return t[0].toUpperCase() + t.slice(1); };
+  function parts(r) {
     const n = r.apps.length, w = r.sites.length, look = r.look && Studio.looks()[r.look]?.name;
     return [look, r.tone && !r.look && `${r.tone === 'dark' ? 'Dark' : 'Light'} Mode`, n && `${n} ${n === 1 ? 'app' : 'apps'}`, w && `${w} ${w === 1 ? 'website' : 'websites'}`, r.hide && 'hides the rest', r.focus && 'Focus', r.minutes && `${r.minutes} min`].filter(Boolean).join(', ') || 'Nothing yet';
   }

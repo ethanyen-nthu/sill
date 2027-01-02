@@ -10,7 +10,7 @@ const Island = (() => {
     sessions: { name: 'Sessions', icon: 'claude', w: 4, h: 2 },
     claude: { name: 'Claude', w: 8, h: 1, tall: 3 },
     music: { name: 'Music', w: 4, h: 1 }, volume: { name: 'Volume', w: 2, h: 1 }, timer: { name: 'Timer', w: 2, h: 1 }, calc: { name: 'Calculator', w: 3, h: 2 },
-    lyrics: { name: 'LyricBar', w: 3, h: 1 }, shelf: { name: 'File Shelf', w: 4, h: 1 }, todo: { name: 'To-do', w: 3, h: 2 }, notes: { name: 'Notes', w: 3, h: 2 }, clips: { name: 'Clipboard', w: 3, h: 2, icon: 'clipboard' },
+    lyrics: { name: 'LyricBar', w: 3, h: 1 }, shelf: { name: 'File Shelf', w: 4, h: 1 }, todo: { name: 'To-do', w: 3, h: 2 }, notes: { name: 'Notes', w: 3, h: 2 }, clips: { name: 'Clipboard', w: 3, h: 2, icon: 'clipboard' }, recent: { name: 'Newest Files', w: 4, h: 2 },
     weather: { name: 'Weather', w: 2, h: 1 }, events: { name: 'Up Next', w: 3, h: 1 }, stats: { name: 'This Mac', w: 2, h: 1, icon: 'system' }, windows: { name: 'Windows', w: 4, h: 1 },
   };
   const DOES = {
@@ -21,6 +21,7 @@ const Island = (() => {
     color: { name: 'Pick Color', icon: 'picker', cmd: 'pickColor' }, standby: { name: 'Stand By', cmd: 'standBy' }, breaks: { name: 'Break', cmd: 'breakNow' },
     hideOthers: { name: 'Hide Apps', icon: 'layers', cmd: 'hideOthers' }, showAll: { name: 'Show Apps', icon: 'eye', cmd: 'showAll' },
     gadgets: { name: 'Gadgets', on: () => !Sill.state.gadgetsHidden, patch: () => ({ gadgetsHidden: !Sill.state.gadgetsHidden }) },
+    copytext: { name: 'Copy Text', cmd: 'readScreen' },
     mode: { name: () => Sill.state.mode === 'free' ? 'Free Time' : 'Work', on: () => Sill.state.auto === 'modes' && Sill.state.mode === 'work', cmd: 'switchMode', stay: true },
     match: { name: 'Match All', cmd: 'studio', args: () => ({ job: 'everything' }) }, newbg: { name: 'Shuffle', cmd: 'studio', args: () => ({ job: 'fresh' }) },
     panel: { name: 'Side Panel', cmd: 'sidePanel' }, mirror: { name: 'Mirror', cmd: 'mirror' },
@@ -31,12 +32,12 @@ const Island = (() => {
   const PANELS = {
     music: { name: 'Music', items: () => [...tools('music', 'volume', 'lyrics', 'timer'), ...does('standby')] },
     claude: { name: 'Claude and Code', items: () => [...tools('claude', 'sessions', 'notes'), ...does('focus', 'awake')] },
-    study: { name: 'Study', icon: 'todo', items: () => [...tools('todo', 'notes', 'timer'), ...does('focus', 'breaks'), ...tools('calc', 'events'), ...does('hideOthers', 'color'), ...tools('music'), ...does('awake')] },
+    study: { name: 'Study', icon: 'todo', items: () => [...tools('todo', 'notes', 'timer'), ...does('focus', 'breaks'), ...tools('calc', 'events'), ...does('copytext', 'hideOthers', 'color'), ...tools('music'), ...does('awake')] },
     mac: { name: 'Mac Controls', icon: 'dock', items: () => [...tools('volume', 'stats'), ...does('dark', 'awake', 'focus', 'clean', 'hideOthers', 'showAll', 'gadgets', 'color')] },
     routines: { name: 'Routines', items: () => Sill.state.routines.map(r => ({ k: 'routine', id: r.id })) },
     look: { name: 'Look', icon: 'looks', items: () => does('mode', 'newbg', 'match', 'dark', 'gadgets', 'clean', 'color', 'standby') },
     windows: { name: 'Windows', items: () => [...tools('windows'), ...does('hideOthers', 'showAll', 'clean', 'focus', 'awake', 'dark')] },
-    files: { name: 'Files', items: () => [...tools('shelf', 'clips'), ...Sill.state.folders.slice(0, 4).map(f => ({ k: 'folder', name: f.name, path: f.path })), ...does('clean')] },
+    files: { name: 'Files', items: () => [...tools('shelf', 'recent', 'clips'), ...Sill.state.folders.slice(0, 4).map(f => ({ k: 'folder', name: f.name, path: f.path })), ...does('copytext', 'clean')] },
     own: { name: 'Empty', items: () => [] },
   };
   // Sill already has a tile for what these apps do.
@@ -90,6 +91,7 @@ const Island = (() => {
     return { s, busy: all.filter(x => x.state === 'working').length, old: c.usageAt && Date.now() - c.usageAt > 9e5 ? `Limits from ${span(Date.now() - c.usageAt)} ago` : '',
       meters: [limit('5-hour', c.usage?.five_hour, 5, 'hour', 36e5), limit('Weekly', c.usage?.seven_day, 7, 'day', 864e5), last ? { name: 'Context', value: short(last.tokens) + (last.size ? `/${short(last.size)}` : ''), part: last.size ? last.tokens / last.size : 0, note: last.project || 'This session' } : { name: 'Context', value: '–', note: 'Not known yet' }] };
   }
+  let recent = []; const ago = at => { const m = Math.round((Date.now() - at) / 6e4); return m < 1 ? 'now' : m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); };
   const draw = {
     sessions(s) {
       const all = (Sill.claude.sessions || []).slice(0, 12);
@@ -118,6 +120,7 @@ const Island = (() => {
     shelf: s => `<div class="i-shelf">${s.shelf.length ? `<div class="i-files">${s.shelf.map((f, i) => `<span class="i-file"><button data-file="${esc(f.path)}" title="${esc(f.name)}" aria-label="Open ${esc(f.name)}">${picture(f.path)}</button><button class="i-off" data-unshelf="${i}" aria-label="Take ${esc(f.name)} off the shelf">${icon('x', 11)}</button></span>`).join('')}</div><button class="i-round" data-airdrop aria-label="Send with AirDrop" title="AirDrop">${icon('airdrop', 18)}</button>` : `<div class="i-line" style="padding:0 5px">${icon('shelf', 20)}${words('Drop files here', 'Drag them out again anywhere')}</div>`}</div>`,
     todo: s => `<div class="i-list"><ul>${s.todos.map((t, i) => `<li><button data-todo="${i}" class="${t.done ? 'i-done' : ''}" aria-pressed="${t.done}"><i class="i-box">${t.done ? icon('check', 11) : ''}</i><span>${esc(t.text)}</span></button></li>`).join('')}</ul><form data-form="todo"><input id="i-todo" placeholder="Add a to-do" aria-label="Add a to-do" maxlength="140" autocomplete="off"></form></div>`,
     notes: s => `<textarea class="i-note" id="i-notes" placeholder="Write anything" aria-label="Notes" spellcheck="false">${esc(s.notes)}</textarea>`,
+    recent: () => `<div class="i-list">${recent.length ? `<ul>${recent.map(f => `<li><button data-open="${esc(f.path)}" title="${esc(f.name)}"><span>${esc(f.name)}</span><small>${ago(f.at)}</small></button></li>`).join('')}</ul>` : '<p class="i-empty">New downloads and screenshots show up here.</p>'}</div>`,
     clips: s => s.clipboard ? `<div class="i-list">${clips.length ? `<ul>${clips.slice(0, 20).map((c, i) => `<li><button data-clip="${i}"><span>${esc(c.trim().slice(0, 90))}</span></button></li>`).join('')}</ul>` : '<p class="i-empty">Text you copy from now on shows up here.</p>'}</div>` : `<div class="i-list" style="justify-content:center;align-items:center;gap:10px"><p class="i-empty">Keep the text you copy here</p><button class="i-word" data-clips-on>Turn On</button></div>`,
     weather(s, f) { if (!s.weather.place || !f.forecast) return `<div class="i-line">${icon('cloudsun', 24)}${words('Weather', s.weather.place ? 'Loading' : 'Choose a city')}</div>`; const [name, g] = Gadgets.kinds(f.forecast.current.weather_code); return `<div class="i-line">${icon(g, 26)}<span class="i-text"><b class="i-big">${Math.round(f.forecast.current.temperature_2m)}°</b><small>${esc(name)}</small></span></div>`; },
     events(s, f) {
@@ -219,6 +222,7 @@ const Island = (() => {
       if (has('volume') && !board.querySelector('[data-level]:active')) jobs.push(Sill.call('volume').then(v => { level = v; }));
       if (has('events')) jobs.push(Gadgets.loadAgenda());
       if (has('weather')) jobs.push(Gadgets.loadWeather(s));
+      if (has('recent')) jobs.push(Sill.call('newest').then(v => { recent = v || []; }));
       if (has('clips') && s.clipboard) jobs.push(Sill.call('clips').then(c => { clips = c; }));
       await Promise.allSettled(jobs.map(j => j.then(() => { if (open) draw(); })));
     }

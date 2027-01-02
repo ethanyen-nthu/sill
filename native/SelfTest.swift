@@ -107,6 +107,22 @@ enum SelfTest {
         func due(_ last: Double, _ now: Double) -> Bool { Tidy.isDue(day: 0, hour: 18, last: sunday.addingTimeInterval(last), now: sunday.addingTimeInterval(now)) }
         check("tidies once a week", due(-90_000, 60) && !due(60, 7200) && !due(-3600 * 24 * 6, -60) && due(-3600 * 24 * 8, -60) && due(60, 3600 * 24 * 7 + 60))
 
+        // Text from a picture.
+        let sign = NSImage(size: NSSize(width: 900, height: 200), flipped: false) { box in
+            NSColor.white.setFill()
+            box.fill()
+            ("Sill reads 2027" as NSString).draw(at: NSPoint(x: 40, y: 60), withAttributes: [.font: NSFont.systemFont(ofSize: 80), .foregroundColor: NSColor.black])
+            return true
+        }
+        let heard = sign.cgImage(forProposedRect: nil, context: nil, hints: nil).map(Reader.read) ?? ""
+        check("reads text from a picture", heard.lowercased().contains("reads 2027"), heard)
+        let new = folder.appendingPathComponent("New", isDirectory: true)
+        try? files.createDirectory(at: new, withIntermediateDirectories: true)
+        for name in ["a.txt", "b.pdf", "c.crdownload", ".d"] { try? "x".write(to: new.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        check("lists the newest files", Set(Newest.list([new]).compactMap { $0["name"] as? String }) == ["a.txt", "b.pdf"])
+        try? files.removeItem(at: new)
+        check("looks less often when nothing happens", ClaudeApp.pause(active: false, states: ["done", ""]) == 3 && ClaudeApp.pause(active: true, states: []) == 1 && ClaudeApp.pause(active: false, states: ["working"]) == 1)
+
         // Routines.
         let nine: [String: Any] = ["at": "09:00", "days": [1, 2].map { NSNumber(value: $0) }]
         check("a routine starts on time", Routines.isDue(nine, minute: 540, weekday: 1) && Routines.isDue(nine, minute: 549, weekday: 2) && !Routines.isDue(nine, minute: 550, weekday: 1) && !Routines.isDue(nine, minute: 539, weekday: 1) && !Routines.isDue(nine, minute: 540, weekday: 0) && !Routines.isDue([:], minute: 0, weekday: 0))
@@ -399,11 +415,11 @@ enum SelfTest {
         check("real: turning it off leaves nothing running", Store.shared.state["schedule"] == nil && Store.shared.state["mode"] == nil)
         // A routine: a look, an app, awake, the rest hidden, and everything back.
         await wait(2)
-        let desk = screenPicture(), lookWas = Store.shared.state["look"] as? String ?? "", text = "/System/Applications/TextEdit.app"
-        Store.shared.patch(["routines": [["id": "r1", "name": "Study", "look": "canyon", "apps": [["path": text, "name": "TextEdit"]], "hide": true, "awake": true, "closes": true, "minutes": 50, "when": ["kind": "hand"]] as [String: Any]]])
+        let desk = screenPicture(), lookWas = Store.shared.state["look"] as? String ?? "", text = "/System/Applications/Calculator.app"
+        Store.shared.patch(["routines": [["id": "r1", "name": "Study", "look": "canyon", "apps": [["path": text, "name": "Calculator"]], "hide": true, "awake": true, "closes": true, "minutes": 50, "when": ["kind": "hand"]] as [String: Any]]])
         try? Routines.begin("r1")
         await wait(12)
-        func textEdit() -> Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").isEmpty }
+        func textEdit() -> Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.calculator").isEmpty }
         check("real: a routine does all of it", screenPicture() != desk && Store.shared.state["look"] as? String == "canyon" && App.shared.isAwake && textEdit(), "\(screenPicture()) \(textEdit())")
         Routines.end()
         await wait(6)

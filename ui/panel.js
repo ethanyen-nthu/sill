@@ -17,7 +17,7 @@ const Panel = (() => {
       const on = Routines.running(), mine = s.routines;
       return `${on.length ? `<section><h2>On Now</h2><ul class="p-results">${on.map(x => `<li><button data-stop="${x.id}">${glyph(x.glyph)}<span><b>${esc(x.name)}</b><small>${esc(x.note)}</small></span></button><button class="p-pin" data-stop="${x.id}">Stop</button></li>`).join('')}</ul></section>` : ''}${mine.length ? `<section><h2>Routines</h2><div class="p-switches">${mine.slice(0, 6).map(r => `<button class="p-switch" data-routine="${esc(r.id)}" aria-pressed="${Routines.now()?.id === r.id}" title="${esc(Routines.says(r))}">${icon(r.glyph, 18)}<span>${esc(r.name)}</span></button>`).join('')}</div></section>` : ''}<section><h2>Apps</h2>${s.pins.length ? `<div class="p-apps">${s.pins.map(p => `<button data-open="${esc(p.path)}" title="${esc(p.name)}">${picture(p.path)}<span>${esc(p.name)}</span></button>`).join('')}</div>` : '<p class="p-empty">Search for an app and pin it here.</p>'}</section>
       <section><h2>Move Window<button class="p-link" data-more>${more ? 'Fewer' : 'More'}</button></h2><div class="p-zones${more ? '' : ' few'}">${(more ? PANEL_ZONES : FEW).map(z => `<button data-zone="${z}" title="${ZONES[z][0]}" aria-label="${ZONES[z][0]}">${zoneIcon(z)}</button>`).join('')}</div></section>
-      <section><h2>Switches</h2><div class="p-switches">${sw('dark', 'Dark Mode', !!m.dark, 'dark')}${sw('awake', 'Keep Awake', !!m.awake, 'awake')}${sw('clean', 'Clean Desktop', !!m.clean, 'clean')}${sw('focus', 'Focus', !!m.focus, 'focus')}${s.auto === 'modes' ? sw('mode', s.mode === 'free' ? 'Free Time' : 'Work', s.mode === 'work', 'mode') : sw('newbg', 'New Background', false, 'newbg')}${sw('match', 'Match All', false, 'match')}</div></section>
+      <section><h2>Switches</h2><div class="p-switches">${sw('dark', 'Dark Mode', !!m.dark, 'dark')}${sw('awake', 'Keep Awake', !!m.awake, 'awake')}${sw('clean', 'Clean Desktop', !!m.clean, 'clean')}${sw('focus', 'Focus', !!m.focus, 'focus')}${s.auto === 'modes' ? sw('mode', s.mode === 'free' ? 'Free Time' : 'Work', s.mode === 'work', 'mode') : sw('newbg', 'New Background', false, 'newbg')}${sw('copytext', 'Copy Text', false, 'copytext')}</div></section>
       <section><h2>Folders</h2><ul class="p-folders">${s.folders.map((f, i) => `<li><button data-open="${esc(f.path)}">${icon('folder')}<span>${esc(f.name)}</span></button><button class="p-drop" data-drop="${i}" aria-label="Remove ${esc(f.name)}">${icon('x', 14)}</button></li>`).join('')}<li><button data-folder>${icon('plus')}<span>Add Folder</span></button></li></ul></section>`;
     },
     windows() {
@@ -117,6 +117,7 @@ const Panel = (() => {
       else if ('more' in d) { more = !more; redraw(root); }
       else if (d.switch === 'mode') ask('switchMode');
       else if (d.switch === 'newbg') ask('studio', { job: 'fresh' });
+      else if (d.switch === 'copytext') ask('readScreen');
       else if (d.switch === 'match') ask('studio', { job: 'everything' });
       else if (d.zone) ask('tile', { zone: d.zone });
       else if ('settings' in d) ask('settings');

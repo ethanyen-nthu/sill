@@ -77,7 +77,7 @@ final class Desk {
         others = Desk.widgets()
         let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.grab == nil else { return }
+                guard let self, self.grab == nil, !Rest.on else { return }
                 let now = Desk.widgets()
                 // They also vanish behind the lock screen and full-screen apps. Only when they stay away do the gadgets go back.
                 self.missing = now.isEmpty && !self.others.isEmpty ? self.missing + 1 : 0

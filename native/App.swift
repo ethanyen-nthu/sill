@@ -39,6 +39,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Wallpaper.tidyPhotos()
         Tidy.start()
         Routines.start()
+        Rest.start()
         Clipboard.sync()
         Focus.start()
         Breaks.sync()
@@ -245,6 +246,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func open(_ address: String) { if let url = URL(string: address) { NSWorkspace.shared.open(url) } }
 
     @objc private func switchMode() { do { try DayNight.switchOver(to: nil) } catch { island?.notice("daynight", error.localizedDescription) } }
+    @objc private func copyText() { Reader.start() }
     @objc private func newBackground() { Studio.once("fresh") }
     @objc private func toggleFocus() { Focus.set(!Focus.on) }
     @objc private func hideOthers() { Focus.hideOthers() }
@@ -299,6 +301,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(item("Switch Work and Free Time", #selector(switchMode), mine: true))
         menu.addItem(item("New Background", #selector(newBackground), mine: true))
         menu.addItem(.separator())
+        menu.addItem(item("Copy Text from Screen", #selector(copyText), mine: true))
         menu.addItem(item("Focus", #selector(toggleFocus), mine: true))
         menu.addItem(item("Hide Other Apps", #selector(hideOthers), mine: true))
         menu.addItem(item("Pick a Color", #selector(pickColor), mine: true))

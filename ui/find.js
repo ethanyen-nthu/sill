@@ -15,6 +15,7 @@ const Find = (() => {
       { text: m.focus ? 'End Focus' : 'Start Focus', words: ['focus', 'dim'], glyph: 'focus', run: () => ({ cmd: 'focus', args: { on: !m.focus } }) },
       { text: 'Hide Other Apps', words: ['hide other apps', 'background apps'], glyph: 'clean', run: () => ({ cmd: 'hideOthers' }) },
       { text: 'Show Hidden Apps', words: ['show hidden apps'], glyph: 'eye', run: () => ({ cmd: 'showAll' }) },
+      { text: 'Copy Text from Screen', words: ['copy text from screen', 'ocr', 'scan text', 'qr code'], note: 'Mark an area', glyph: 'copytext', run: () => ({ cmd: 'readScreen' }) },
       { text: 'Pick a Color', words: ['pick a color', 'color picker', 'colour picker'], note: 'Copies its code', glyph: 'picker', run: () => ({ cmd: 'pickColor' }) },
       { text: 'Stand By', words: ['stand by', 'standby', 'big clock'], note: 'A full-screen clock', glyph: 'standby', run: () => ({ cmd: 'standBy' }) },
       { text: 'Take a Break', words: ['take a break', 'breathe'], glyph: 'breaks', run: () => ({ cmd: 'breakNow' }) },
