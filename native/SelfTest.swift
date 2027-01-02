@@ -113,8 +113,8 @@ enum SelfTest {
         check("a routine shows its minutes before Focus does", Island.pressing(["routine": "routine", "focus": "focus"]) == "routine")
         Store.shared.patch(["routines": [["id": "t1", "name": "Test", "minutes": 50, "apps": [Any](), "when": ["kind": "hand"]] as [String: Any]]])
         try? Routines.begin("t1")
-        let left = Routines.ends?.timeIntervalSinceNow ?? 0
-        check("a routine runs for as long as it says", Routines.running == "t1" && left > 2990 && left <= 3000, left)
+        let time = Routines.ends?.timeIntervalSinceNow ?? 0
+        check("a routine runs for as long as it says", Routines.running == "t1" && time > 2990 && time <= 3000, time)
         Routines.end()
         check("a routine leaves nothing behind", Routines.running == nil && Routines.ends == nil && Store.shared.state["routineBefore"] == nil && Focus.also.isEmpty)
         Store.shared.patch(["routines": NSNull()])
@@ -403,11 +403,11 @@ enum SelfTest {
         Store.shared.patch(["routines": [["id": "r1", "name": "Study", "look": "canyon", "apps": [["path": text, "name": "TextEdit"]], "hide": true, "awake": true, "closes": true, "minutes": 50, "when": ["kind": "hand"]] as [String: Any]]])
         try? Routines.begin("r1")
         await wait(12)
-        func open() -> Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").isEmpty }
-        check("real: a routine does all of it", screenPicture() != desk && Store.shared.state["look"] as? String == "canyon" && App.shared.isAwake && open(), "\(screenPicture()) \(open())")
+        func textEdit() -> Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").isEmpty }
+        check("real: a routine does all of it", screenPicture() != desk && Store.shared.state["look"] as? String == "canyon" && App.shared.isAwake && textEdit(), "\(screenPicture()) \(textEdit())")
         Routines.end()
         await wait(6)
-        check("real: and everything goes back", Store.shared.state["look"] as? String ?? "" == lookWas && !App.shared.isAwake && !open() && Routines.running == nil && (Store.shared.dict("background")["kind"] as? String) != "canyon", "\(screenPicture()) \(open()) \(Store.shared.state["look"] ?? "")")
+        check("real: and everything goes back", Store.shared.state["look"] as? String ?? "" == lookWas && !App.shared.isAwake && !textEdit() && Routines.running == nil && (Store.shared.dict("background")["kind"] as? String) != "canyon", "\(screenPicture()) \(textEdit()) \(Store.shared.state["look"] ?? "")")
         Store.shared.patch(["routines": NSNull()])
         MacSettings.restore()
         await wait(3)
